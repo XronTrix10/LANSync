@@ -1,0 +1,213 @@
+name: Build Test Artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: "Test build label (e.g., beta, share-fix)"
+        required: false
+        default: "test"
+      target:
+        description: "Platforms to build"
+        required: true
+        type: choice
+        options:
+          - all
+          - desktop
+          - android
+        default: all
+
+jobs:
+  build-desktop:
+    name: Build Test Desktop (${{ matrix.artifact_name }})
+    if: ${{ github.event.inputs.target == 'all' || github.event.inputs.target == 'desktop' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows/amd64
+            artifact_name: windows-amd64
+            build_flags: "-nsis"
+          - os: macos-26
+            platform: darwin/amd64
+            artifact_name: macos-amd64
+            build_flags: ""
+          - os: macos-26
+            platform: darwin/arm64
+            artifact_name: macos-arm64
+            build_flags: ""
+          - os: ubuntu-latest
+            platform: linux/amd64
+            artifact_name: linux-amd64
+            build_flags: "-tags webkit2_41"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Linux Dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Install NSIS Compiler
+        if: runner.os == 'Windows'
+        run: |
+          choco install nsis -y
+          echo "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+      - name: Build Wails App
+        working-directory: ./desktop
+        run: wails build -platform ${{ matrix.platform }} ${{ matrix.build_flags }}
+
+      - name: Package Mac App (Preserve Permissions)
+        if: runner.os == 'macOS'
+        working-directory: ./desktop/build/bin
+        run: zip -qr lansync-${{ github.event.inputs.label }}-${{ matrix.artifact_name }}.zip LANSync.app
+
+      - name: Package Windows Installer
+        if: runner.os == 'Windows'
+        working-directory: ./desktop/build/bin
+        run: |
+          $installer = Get-ChildItem -Filter "*-installer.exe"
+          if ($installer) {
+              Rename-Item -Path $installer.FullName -NewName "lansync-${{ github.event.inputs.label }}-setup.exe" -Force
+              Remove-Item -Path "LANSync.exe" -ErrorAction SilentlyContinue
+          } else {
+              Write-Host "NSIS Installer not found. Using raw executable instead."
+              Rename-Item -Path "LANSync.exe" -NewName "lansync-${{ github.event.inputs.label }}-setup.exe" -Force
+          }
+
+      - name: Package Linux Artifacts (.deb & .tar.gz)
+        if: runner.os == 'Linux'
+        working-directory: ./desktop/build/bin
+        run: |
+          tar -czvf lansync-${{ github.event.inputs.label }}-linux-amd64.tar.gz LANSync
+
+          mkdir -p lansync_deb/usr/bin
+          mkdir -p lansync_deb/usr/share/applications
+          mkdir -p lansync_deb/usr/share/icons/hicolor/512x512/apps
+          mkdir -p lansync_deb/DEBIAN
+
+          cp LANSync lansync_deb/usr/bin/lansync
+          chmod +x lansync_deb/usr/bin/lansync
+
+          cat <<EOF > lansync_deb/DEBIAN/control
+          Package: lansync
+          Version: 0.0.0-${{ github.run_number }}
+          Section: net
+          Priority: optional
+          Architecture: amd64
+          Maintainer: Xron Trix
+          Description: LANSync test build (${{ github.event.inputs.label }}).
+          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, wl-clipboard | xclip | xsel
+          EOF
+
+          cat <<EOF > lansync_deb/usr/share/applications/lansync.desktop
+          [Desktop Entry]
+          Name=LANSync
+          Comment=Local file and clipboard sync
+          Exec=/usr/bin/lansync
+          Icon=lansync
+          Terminal=false
+          Type=Application
+          Categories=Network;FileTransfer;Utility;
+          EOF
+
+          cp ../appicon.png lansync_deb/usr/share/icons/hicolor/512x512/apps/lansync.png 2>/dev/null || true
+
+          dpkg-deb --build lansync_deb lansync-${{ github.event.inputs.label }}-linux-amd64.deb
+
+      - name: Upload Desktop Test Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lansync-${{ github.event.inputs.label }}-${{ matrix.artifact_name }}
+          retention-days: 14
+          path: |
+            desktop/build/bin/*.exe
+            desktop/build/bin/*.zip
+            desktop/build/bin/*.deb
+            desktop/build/bin/*.tar.gz
+
+  build-android:
+    name: Build Test Android APK
+    if: ${{ github.event.inputs.target == 'all' || github.event.inputs.target == 'android' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Setup Android SDK, NDK & CMake
+        run: |
+          echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-30" "build-tools;36.0.0" "ndk;30.0.14904198" "cmake;4.1.2"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.14904198" >> $GITHUB_ENV
+
+      - name: Generate bridge.aar with Gomobile
+        working-directory: ./desktop
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          gomobile init
+          mkdir -p ../mobile/app/libs
+          gomobile bind -target=android -ldflags="-s -w" -androidapi 30 -o ../mobile/app/libs/bridge.aar ./bridge
+
+      - name: Make Gradle executable
+        working-directory: ./mobile
+        run: chmod +x ./gradlew
+
+      - name: Build Debug APK
+        working-directory: ./mobile
+        run: ./gradlew assembleDebug
+
+      - name: Rename Debug APK
+        run: mv mobile/app/build/outputs/apk/debug/app-debug.apk mobile/app/build/outputs/apk/debug/lansync-${{ github.event.inputs.label }}-debug.apk
+
+      - name: Upload Android Test Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lansync-${{ github.event.inputs.label }}-android-apk
+          retention-days: 14
+          path: mobile/app/build/outputs/apk/debug/lansync-${{ github.event.inputs.label }}-debug.apk
+
+  summary:
+    name: Write Test Build Summary
+    needs: [build-desktop, build-android]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add summary to run page
+        run: |
+          echo "## LANSync Test Build (\`${{ github.event.inputs.label }}\`)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Branch:** \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Retention:** 14 days" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Download compiled test builds from the **Artifacts** section below on this workflow run page." >> $GITHUB_STEP_SUMMARY
