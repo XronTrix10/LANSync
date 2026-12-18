@@ -186,9 +186,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     fun disconnectFromDevice(ip: String) {
+        val deviceName = recentDevicesState.value.find { it.ip == ip }?.name ?: "Device"
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
         activeDeviceIP.value = null
-        Toast.makeText(context, "Disconnected", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
     }
 
     private fun fetchDeviceIdentity(ip: String): Triple<String, String, String>? {
@@ -415,6 +416,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
     override fun onDeviceDropped(ip: String?) {
         runOnUiThread {
+            val deviceName = recentDevicesState.value.find { it.ip == ip }?.name ?: "Device"
             if (activeDeviceIP.value == ip) {
                 val droppedCount = activeTransfers.value.size
                 activeDeviceIP.value = null
@@ -422,7 +424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                 if (droppedCount > 0) releaseWakeLock(droppedCount)
                 onToggleForegroundService?.invoke(false)
             }
-            Toast.makeText(context, "Device disconnected: $ip", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AcceptConnection,
   IdentifyDevice,
@@ -28,6 +28,15 @@ export function useDeviceConnection(showToast: ShowToast) {
     useState<ConnectionRequest | null>(null);
   const [recentDevices, setRecentDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
+
+  const devicesRef = useRef<Device[]>([]);
+  const recentDevicesRef = useRef<Device[]>([]);
+  useEffect(() => {
+    devicesRef.current = devices;
+  }, [devices]);
+  useEffect(() => {
+    recentDevicesRef.current = recentDevices;
+  }, [recentDevices]);
 
   const addRecentDevice = useCallback((device: Device) => {
     setRecentDevices((prev) => pushToRecentDevices(prev, device));
@@ -143,9 +152,13 @@ export function useDeviceConnection(showToast: ShowToast) {
 
   const onConnectionLost = useCallback(
     (ip: string) => {
+      const deviceName =
+        devicesRef.current.find((d) => d.ip === ip)?.deviceName ||
+        recentDevicesRef.current.find((d) => d.ip === ip)?.deviceName ||
+        "Device";
       setDevices((prev) => prev.filter((d) => d.ip !== ip));
       setActiveDeviceIP((current) => (current === ip ? null : current));
-      showToast("Device got disconnected", "error");
+      showToast(`${deviceName} disconnected`, "error");
     },
     [showToast],
   );
