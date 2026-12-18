@@ -15,6 +15,7 @@ import com.xrontrix.lansync.data.DirectShareHelper
 import com.xrontrix.lansync.data.PreferencesManager
 import com.xrontrix.lansync.data.RecentDevice
 import com.xrontrix.lansync.network.FileTransferManager
+import com.xrontrix.lansync.network.NotificationHelper
 import com.xrontrix.lansync.ui.screens.FileInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -256,6 +257,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                         refreshDirectShareShortcuts()
                         onToggleForegroundService?.invoke(true)
                         clearIPInputTrigger.intValue++
+                        NotificationHelper.showDeviceConnected(context, connectedDeviceName)
                         Toast.makeText(context, "Connected securely!", Toast.LENGTH_SHORT).show()
                         onResult(true)
                     } else {
@@ -278,6 +280,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
         activeDeviceIP.value = null
         refreshDirectShareShortcuts()
+        NotificationHelper.showDeviceDisconnected(context, deviceName)
         Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
     }
 
@@ -403,6 +406,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         refreshDirectShareShortcuts()
         onToggleForegroundService?.invoke(true)
         incomingRequest.value = null
+        NotificationHelper.showDeviceConnected(context, req.second)
         Toast.makeText(context, "Connected to ${req.second}", Toast.LENGTH_SHORT).show()
     }
 
@@ -525,6 +529,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                 refreshDirectShareShortcuts()
                 onToggleForegroundService?.invoke(false)
             }
+            NotificationHelper.showDeviceDisconnected(context, deviceName)
             Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
         }
     }

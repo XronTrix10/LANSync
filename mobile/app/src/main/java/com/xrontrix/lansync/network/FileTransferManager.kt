@@ -153,8 +153,7 @@ class FileTransferManager(private val context: Context) {
         isCancelled.set(false)
 
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel("upload_channel", "File Uploads", NotificationManager.IMPORTANCE_LOW)
-        notificationManager.createNotificationChannel(channel)
+        NotificationHelper.ensureChannels(context)
 
         onWakeLockChanged(true)
         Thread {
@@ -170,26 +169,23 @@ class FileTransferManager(private val context: Context) {
                     }
 
                     val notificationId = System.currentTimeMillis().toInt()
-                    val builder = NotificationCompat.Builder(context, "upload_channel")
-                        .setSmallIcon(android.R.drawable.stat_sys_upload)
-                        .setContentTitle("Uploading $fileName")
-                        .setContentText("Uploading in progress...")
-                        .setOngoing(true)
-                        .setProgress(0, 0, true)
-                        .addAction(getCancelAction(ip, notificationId)) // Add Cancel Button
+                    val builder = NotificationHelper.buildUploadProgress(
+                        context = context,
+                        fileName = fileName,
+                        cancelAction = getCancelAction(ip, notificationId)
+                    )
 
                     notificationManager.notify(notificationId, builder.build())
 
                     if (uploadSingleFile(ip, token, currentPath, uri, fileName, toDownloads = toDownloads)) {
                         successCount++
-                        builder.setContentTitle("Upload Complete").setContentText(fileName)
+                        NotificationHelper.markUploadComplete(builder, fileName)
+                    } else if (isCancelled.get()) {
+                        NotificationHelper.markUploadCancelled(builder, fileName)
                     } else {
-                        builder.setContentTitle(if (isCancelled.get()) "Upload Cancelled" else "Upload Failed")
-                        builder.setContentText(fileName)
+                        NotificationHelper.markUploadFailed(builder, fileName)
                     }
                     
-                    // Clear the progress bar and the cancel button
-                    builder.clearActions().setProgress(0, 0, false).setOngoing(false)
                     notificationManager.notify(notificationId, builder.build())
                 }
 
@@ -281,8 +277,7 @@ class FileTransferManager(private val context: Context) {
 
     fun downloadFiles(ip: String, files: List<FileInfo>, onWakeLockChanged: (Boolean) -> Unit = {}) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel("download_channel", "File Downloads", NotificationManager.IMPORTANCE_LOW)
-        notificationManager.createNotificationChannel(channel)
+        NotificationHelper.ensureChannels(context)
 
         isCancelled.set(false)
 
@@ -311,13 +306,11 @@ class FileTransferManager(private val context: Context) {
                 if (isCancelled.get()) break 
 
                 val notificationId = System.currentTimeMillis().toInt() + index
-                val builder = NotificationCompat.Builder(context, "download_channel")
-                    .setSmallIcon(android.R.drawable.stat_sys_download)
-                    .setContentTitle("Downloading ${file.name}")
-                    .setContentText("Connecting...")
-                    .setOngoing(true)
-                    .setProgress(100, 0, true)
-                    .addAction(getCancelAction(ip, notificationId)) // Add Cancel Button
+                val builder = NotificationHelper.buildDownloadProgress(
+                    context = context,
+                    fileName = file.name,
+                    cancelAction = getCancelAction(ip, notificationId)
+                )
 
                 notificationManager.notify(notificationId, builder.build())
 
@@ -355,8 +348,7 @@ class FileTransferManager(private val context: Context) {
                             input.close()
                             destFile.delete() // Delete corrupted half-file!
                             
-                            builder.setContentTitle("Download Cancelled").setContentText(file.name)
-                            builder.clearActions().setOngoing(false).setProgress(0,0,false)
+                            NotificationHelper.markDownloadCancelled(builder, file.name)
                             notificationManager.notify(notificationId, builder.build())
                             return@Thread // End entire transfer thread safely
                         }
@@ -385,14 +377,12 @@ class FileTransferManager(private val context: Context) {
 
                     MediaScannerConnection.scanFile(context, arrayOf(destFile.absolutePath), null, null)
 
-                    builder.setContentTitle("Download Complete").setContentText(file.name)
-                    builder.clearActions().setProgress(0, 0, false).setOngoing(false)
+                    NotificationHelper.markDownloadComplete(builder, file.name)
                     notificationManager.notify(notificationId, builder.build())
                     successCount++
 
                 } catch (e: Exception) {
-                    builder.setContentTitle("Download Failed").setContentText("${file.name}: ${e.message}")
-                    builder.clearActions().setProgress(0, 0, false).setOngoing(false)
+                    NotificationHelper.markDownloadFailed(builder, file.name, e.message)
                     notificationManager.notify(notificationId, builder.build())
                 }
             }
