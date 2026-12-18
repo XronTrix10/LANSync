@@ -210,6 +210,16 @@ class FileTransferManager(private val context: Context) {
 
         isCancelled.set(false)
 
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        NotificationHelper.ensureChannels(context)
+        val notificationId = System.currentTimeMillis().toInt()
+        val builder = NotificationHelper.buildUploadProgress(
+            context = context,
+            fileName = "folder",
+            cancelAction = getCancelAction(ip, notificationId)
+        )
+        notificationManager.notify(notificationId, builder.build())
+
         onWakeLockChanged(true)
         Thread {
             try {
@@ -223,6 +233,9 @@ class FileTransferManager(private val context: Context) {
                         if (nameIndex >= 0) rootFolderName = cursor.getString(nameIndex)
                     }
                 }
+
+                builder.setContentTitle("Uploading folder $rootFolderName")
+                notificationManager.notify(notificationId, builder.build())
 
                 Bridge.makeDirectory(ip, "34931", currentPath, rootFolderName)
                 val newRemoteBasePath = if (currentPath == "/") "/$rootFolderName" else "$currentPath/$rootFolderName"
@@ -248,6 +261,8 @@ class FileTransferManager(private val context: Context) {
                                 val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
                                 traverse(childUri, "$remotePath/$name")
                             } else {
+                                builder.setContentText("Uploading $name")
+                                notificationManager.notify(notificationId, builder.build())
                                 val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                                 if (uploadSingleFile(ip, token, remotePath, fileUri, name)) successCount++
                             }
@@ -257,6 +272,13 @@ class FileTransferManager(private val context: Context) {
 
                 traverse(childrenUri, newRemoteBasePath)
 
+                if (isCancelled.get()) {
+                    NotificationHelper.markUploadCancelled(builder, rootFolderName)
+                } else {
+                    NotificationHelper.markUploadComplete(builder, "$rootFolderName ($successCount files)")
+                }
+                notificationManager.notify(notificationId, builder.build())
+
                 runOnMain {
                     if (!isCancelled.get()) {
                         Toast.makeText(context, "Uploaded $successCount files from folder", Toast.LENGTH_SHORT).show()
@@ -264,6 +286,8 @@ class FileTransferManager(private val context: Context) {
                     onComplete()
                 }
             }.onFailure{
+                NotificationHelper.markUploadFailed(builder, "folder upload", it.message)
+                notificationManager.notify(notificationId, builder.build())
                 runOnMain {
                     Toast.makeText(context, "Folder upload failed", Toast.LENGTH_SHORT).show()
                     onError()

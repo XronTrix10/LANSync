@@ -294,7 +294,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         }
         val deviceName = recent?.name ?: "Device"
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
+        val droppedCount = activeTransfers.value.size
         activeDeviceIP.value = null
+        activeDeviceOS.value = "windows"
+        currentPath.value = "/"
+        parentPath.value = ""
+        remoteFiles.value = emptyList()
+        activeTransfers.value = emptyMap()
+        if (droppedCount > 0) releaseWakeLock(droppedCount)
+        onToggleForegroundService?.invoke(false)
         refreshDirectShareShortcuts()
         NotificationHelper.showDeviceDisconnected(context, deviceName)
         Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
@@ -550,6 +558,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
             if (activeDeviceIP.value == ip) {
                 val droppedCount = activeTransfers.value.size
                 activeDeviceIP.value = null
+                activeDeviceOS.value = "windows"
+                currentPath.value = "/"
+                parentPath.value = ""
+                remoteFiles.value = emptyList()
                 activeTransfers.value = emptyMap()
                 if (droppedCount > 0) releaseWakeLock(droppedCount)
                 refreshDirectShareShortcuts()

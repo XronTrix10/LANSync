@@ -309,8 +309,25 @@ func (s *DesktopServer) Start(port string) {
 	mux.HandleFunc("/api/autoconnect", s.authMiddleware(s.handleAutoConnectRequest))
 	mux.HandleFunc("/api/autoconnect/disable", s.authMiddleware(s.handleDisableAutoConnect))
 	mux.HandleFunc("/api/files/cancel", s.authMiddleware(s.handleCancel))
+	mux.HandleFunc("/api/system/space", s.authMiddleware(s.handleSpace))
 
 	http.ListenAndServe(":"+port, corsHandler(mux))
+}
+
+func (s *DesktopServer) handleSpace(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	target := s.getBaseDir()
+	if r.URL.Query().Get("target") == "downloads" {
+		target = s.getDefaultDownloadDir()
+	}
+	free, err := getFreeSpaceBytes(target)
+	if err != nil {
+		http.Error(w, "Unable to determine free space", http.StatusInternalServerError)
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]uint64{
+		"free_space": free,
+	})
 }
 
 func (s *DesktopServer) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
@@ -866,13 +883,15 @@ func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var copyFailed error
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			continue
+			copyFailed = err
+			break
 		}
 
 		if part.FormName() == "files" {
@@ -882,35 +901,47 @@ func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 			}
 
 			dst, err := os.Create(filepath.Join(absPhysical, filename))
-			if err == nil {
-				var reader io.Reader = &ctxReader{r: part, ctx: transferCtx}
-				var tracker *transferProgressTracker
-				if s.callbacks.OnTransferProgress != nil {
-					total := r.ContentLength
-					if total < 0 {
-						total = 0
-					}
-					tracker = newTransferProgressTracker("srv_dl", filename, "download", total, s.callbacks.OnTransferProgress)
-					s.callbacks.OnTransferProgress(models.TransferProgress{
-						ID:        tracker.id,
-						Filename:  filename,
-						Total:     total,
-						Direction: "download",
-					})
-					reader = &progressReader{r: reader, tracker: tracker}
+			if err != nil {
+				copyFailed = err
+				break
+			}
+			var reader io.Reader = &ctxReader{r: part, ctx: transferCtx}
+			var tracker *transferProgressTracker
+			if s.callbacks.OnTransferProgress != nil {
+				total := r.ContentLength
+				if total < 0 {
+					total = 0
 				}
-				_, copyErr := io.Copy(dst, reader)
-				dst.Close()
-				if tracker != nil && s.callbacks.OnTransferComplete != nil {
-					s.callbacks.OnTransferComplete(tracker.id)
-				}
+				tracker = newTransferProgressTracker("srv_dl", filename, "download", total, s.callbacks.OnTransferProgress)
+				s.callbacks.OnTransferProgress(models.TransferProgress{
+					ID:        tracker.id,
+					Filename:  filename,
+					Total:     total,
+					Direction: "download",
+				})
+				reader = &progressReader{r: reader, tracker: tracker}
+			}
+			_, copyErr := io.Copy(dst, reader)
+			dst.Close()
+			if tracker != nil && s.callbacks.OnTransferComplete != nil {
+				s.callbacks.OnTransferComplete(tracker.id)
+			}
 
-				if copyErr != nil {
-					os.Remove(dst.Name())
-					continue
-				}
+			if copyErr != nil {
+				os.Remove(dst.Name())
+				copyFailed = copyErr
+				break
 			}
 		}
+	}
+
+	if copyFailed != nil {
+		if transferCtx.Err() != nil {
+			http.Error(w, "Transfer cancelled", http.StatusRequestTimeout)
+			return
+		}
+		http.Error(w, fmt.Sprintf("Upload failed: %v", copyFailed), http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)

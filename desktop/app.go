@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -50,6 +51,9 @@ func (a *App) startup(ctx context.Context) {
 	a.clipboardManager = clipboard.NewClipboardManager(ctx, a.sessionManager, false)
 	a.androidClient = client.NewAndroidClient(ctx, a.sessionManager)
 	a.androidClient.SetPowerManager(a.powerManager)
+	a.androidClient.SetEventEmitter(func(name string, data ...interface{}) {
+		runtime.EventsEmit(a.ctx, name, data...)
+	})
 	a.desktopServer = server.NewDesktopServer(a.sessionManager, a.clipboardManager)
 	a.desktopServer.SetContext(ctx)
 	a.desktopServer.SetPowerManager(a.powerManager)
@@ -192,9 +196,12 @@ func (a *App) checkTargetSpace(ip string, requiredBytes int64) error {
 	defer resp.Body.Close()
 
 	var data map[string]uint64
-	// json.NewDecoder(resp.Body).Decode(&data)
+	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		return nil
+	}
+	const minReserve uint64 = 50_000_000
 	if free, ok := data["free_space"]; ok {
-		if uint64(requiredBytes) > (free - 50_000_000) {
+		if free <= minReserve || uint64(requiredBytes) > (free-minReserve) {
 			return fmt.Errorf("not enough space on target device. Requires %d MB but only %d MB free", requiredBytes/1024/1024, free/1024/1024)
 		}
 	}
