@@ -204,10 +204,6 @@ export default function App() {
       },
     );
 
-    if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission();
-    }
-
     return () => {
       clearInterval(networkPoll);
       EventsOff("transfer_progress");

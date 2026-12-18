@@ -13,6 +13,7 @@ import {
 } from "../../wailsjs/go/main/App";
 import { EventsEmit } from "../../wailsjs/runtime/runtime";
 import type { Device, FileInfo } from "../types";
+import { sendOSNotification } from "../utils/notificationUtils";
 import { getBaseDirName } from "../utils/pathUtils";
 
 type ShowToast = (
@@ -74,22 +75,21 @@ export function useFileTransfer(
           ? await DownloadFolder(targetIP, port, file.path)
           : await DownloadFile(targetIP, port, file.path);
         if (savedPath) {
-          showToast(
-            `${file.isDir ? "Folder" : "File"} saved successfully`,
-            "success",
-            savedPath,
+          sendOSNotification(
+            `${file.isDir ? "Folder" : "File"} Download Complete`,
+            `Saved ${file.name}`,
           );
         }
       } catch (err: any) {
         const msg = err.message || String(err);
         if (msg.toLowerCase().includes("cancelled")) {
-          showToast("Download was cancelled", "error");
+          sendOSNotification("Download Cancelled", file.name);
         } else {
-          showToast(`Download failed: ${msg}`, "error");
+          sendOSNotification("Download Failed", `${file.name}: ${msg}`);
         }
       }
     },
-    [activeDeviceIPRef, getActivePort, showToast],
+    [activeDeviceIPRef, getActivePort],
   );
 
   const handleUploadFiles = useCallback(async () => {
@@ -106,20 +106,19 @@ export function useFileTransfer(
         selectedFiles,
       );
       navigateTo(path, targetIP);
-      showToast(
-        `${selectedFiles.length} file(s) successfully uploaded`,
-        "success",
-        getBaseDirName(path),
+      sendOSNotification(
+        "Upload Complete",
+        `${selectedFiles.length} file(s) uploaded to ${getBaseDirName(path)}`,
       );
     } catch (err: any) {
       const msg = err.message || String(err);
       if (msg.toLowerCase().includes("cancelled")) {
-        showToast("Upload was cancelled", "error");
+        sendOSNotification("Upload Cancelled", "File upload was cancelled");
       } else {
-        showToast(`Upload failed: ${msg}`, "error");
+        sendOSNotification("Upload Failed", msg);
       }
     }
-  }, [activeDeviceIPRef, currentPathRef, getActivePort, navigateTo, showToast]);
+  }, [activeDeviceIPRef, currentPathRef, getActivePort, navigateTo]);
 
   const handleUploadFolder = useCallback(async () => {
     const targetIP = activeDeviceIPRef.current;
@@ -135,20 +134,22 @@ export function useFileTransfer(
         selectedFolder,
       );
       navigateTo(path, targetIP);
-      showToast(
-        "Folder successfully uploaded",
-        "success",
-        getBaseDirName(path),
+      sendOSNotification(
+        "Folder Upload Complete",
+        `Uploaded to ${getBaseDirName(path)}`,
       );
     } catch (err: any) {
       const msg = err.message || String(err);
       if (msg.toLowerCase().includes("cancelled")) {
-        showToast("Folder upload was cancelled", "error");
+        sendOSNotification(
+          "Folder Upload Cancelled",
+          "Folder upload was cancelled",
+        );
       } else {
-        showToast(`Folder upload failed: ${msg}`, "error");
+        sendOSNotification("Folder Upload Failed", msg);
       }
     }
-  }, [activeDeviceIPRef, currentPathRef, getActivePort, navigateTo, showToast]);
+  }, [activeDeviceIPRef, currentPathRef, getActivePort, navigateTo]);
 
   const handleCreateFolder = useCallback(
     async (folderName: string) => {
@@ -275,13 +276,15 @@ export function useFileTransfer(
         }
 
         navigateTo(path, targetIP);
-        showToast(
-          `Successfully uploaded ${successCount} file(s)`,
-          "success",
-          getBaseDirName(path),
+        sendOSNotification(
+          "Upload Complete",
+          `${successCount} file(s) uploaded to ${getBaseDirName(path)}`,
         );
       } catch (err: any) {
-        showToast(`Drop upload failed: ${err.message || String(err)}`, "error");
+        sendOSNotification(
+          "Upload Failed",
+          err.message || String(err),
+        );
       } finally {
         EventsEmit("upload_complete");
         setUploading(false);
@@ -293,7 +296,6 @@ export function useFileTransfer(
       osRef,
       getActivePort,
       navigateTo,
-      showToast,
     ],
   );
 
@@ -328,13 +330,15 @@ export function useFileTransfer(
         const port = getActivePort(targetIP);
         await PushToAndroid(targetIP, port, path, paths);
         navigateTo(path, targetIP);
-        showToast(
-          `Successfully uploaded ${paths.length} file(s)`,
-          "success",
-          getBaseDirName(path),
+        sendOSNotification(
+          "Upload Complete",
+          `${paths.length} file(s) uploaded to ${getBaseDirName(path)}`,
         );
       } catch (err: any) {
-        showToast(`Native drop failed: ${err.message || String(err)}`, "error");
+        sendOSNotification(
+          "Upload Failed",
+          err.message || String(err),
+        );
       } finally {
         setUploading(false);
       }
@@ -345,7 +349,6 @@ export function useFileTransfer(
       osRef,
       getActivePort,
       navigateTo,
-      showToast,
     ],
   );
 

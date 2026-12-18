@@ -52,10 +52,6 @@ export function useDeviceConnection(showToast: ShowToast) {
       setLoading(true);
       try {
         const device: any = await IdentifyDevice(ipToConnect);
-        showToast(
-          `Asking ${device.deviceName || ipToConnect} to connect...`,
-          "success",
-        );
 
         const response = await RequestConnection(device.ip, device.port);
 
@@ -150,18 +146,15 @@ export function useDeviceConnection(showToast: ShowToast) {
     [addRecentDevice, showToast],
   );
 
-  const onConnectionLost = useCallback(
-    (ip: string) => {
-      const deviceName =
-        devicesRef.current.find((d) => d.ip === ip)?.deviceName ||
-        recentDevicesRef.current.find((d) => d.ip === ip)?.deviceName ||
-        "Device";
-      setDevices((prev) => prev.filter((d) => d.ip !== ip));
-      setActiveDeviceIP((current) => (current === ip ? null : current));
-      showToast(`${deviceName} disconnected`, "error");
-    },
-    [showToast],
-  );
+  const onConnectionLost = useCallback((ip: string) => {
+    const deviceName =
+      devicesRef.current.find((d) => d.ip === ip)?.deviceName ||
+      recentDevicesRef.current.find((d) => d.ip === ip)?.deviceName ||
+      "Device";
+    setDevices((prev) => prev.filter((d) => d.ip !== ip));
+    setActiveDeviceIP((current) => (current === ip ? null : current));
+    sendOSNotification("Device Disconnected", `${deviceName} disconnected`);
+  }, []);
 
   return {
     devices,

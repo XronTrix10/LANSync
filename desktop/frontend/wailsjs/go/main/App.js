@@ -114,6 +114,10 @@ export function SelectFiles() {
   return window['go']['main']['App']['SelectFiles']();
 }
 
+export function SendNotification(arg1, arg2) {
+  return window['go']['main']['App']['SendNotification'](arg1, arg2);
+}
+
 export function ShareClipboardText(arg1, arg2) {
   return window['go']['main']['App']['ShareClipboardText'](arg1, arg2);
 }

@@ -58,4 +58,6 @@ export function SelectDirectory():Promise<string>;
 
 export function SelectFiles():Promise<Array<string>>;
 
+export function SendNotification(arg1:string,arg2:string):Promise<void>;
+
 export function ShareClipboardText(arg1:string,arg2:string):Promise<void>;

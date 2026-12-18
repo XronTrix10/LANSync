@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"net/http"
 	"os"
@@ -17,10 +18,14 @@ import (
 	"lansync/internal/config"
 	"lansync/internal/discovery"
 	"lansync/internal/models"
+	"lansync/internal/notify"
 	"lansync/internal/power"
 	"lansync/internal/server"
 	"lansync/internal/sys"
 )
+
+//go:embed frontend/src/assets/images/lanSync.png
+var appIcon []byte
 
 type App struct {
 	ctx              context.Context
@@ -35,6 +40,7 @@ func NewApp() *App { return &App{} }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	notify.Init(appIcon)
 	a.sessionManager = auth.NewSessionManager(func(droppedIP string) {
 		a.CancelTransfers(droppedIP) // Ensures disconnect sweeps all streams
 		runtime.EventsEmit(a.ctx, "connection_lost", droppedIP)
@@ -85,6 +91,10 @@ func (a *App) shutdown(ctx context.Context) {
 	if a.powerManager != nil {
 		a.powerManager.Close()
 	}
+}
+
+func (a *App) SendNotification(title string, body string) {
+	notify.Send(title, body)
 }
 
 func (a *App) AcquireSleepLock() {
