@@ -30,8 +30,10 @@ import com.xrontrix.lansync.R
 import com.xrontrix.lansync.ui.screens.BrowseScreen
 import com.xrontrix.lansync.ui.screens.HomeScreen
 import com.xrontrix.lansync.ui.screens.SettingsScreen
+import com.xrontrix.lansync.ui.screens.formatSize
 import com.xrontrix.lansync.ui.theme.*
 import com.xrontrix.lansync.viewmodel.MainViewModel
+import java.util.Locale
 
 @Composable
 fun MainScreen(
@@ -174,9 +176,82 @@ fun MainScreen(
 
     Scaffold(
         bottomBar = {
-            val navBackStackEntry by navController.currentBackStackEntryAsState()
-            val currentRoute = navBackStackEntry?.destination?.route
-            NavigationBar(containerColor = Surface, contentColor = TextMuted) {
+            Column {
+                val activeTransfers = viewModel.activeTransfers.value.values.toList()
+                if (activeTransfers.isNotEmpty()) {
+                    Surface(
+                        color = Panel,
+                        border = BorderStroke(1.dp, Accent.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            activeTransfers.forEach { transfer ->
+                                val isUpload = transfer.direction == "upload"
+                                val label = if (isUpload) "Sending" else "Receiving"
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (isUpload) R.drawable.upload_file else R.drawable.download
+                                            ),
+                                            contentDescription = label,
+                                            tint = Accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "$label ${transfer.filename}",
+                                            color = TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (transfer.total > 0) "${transfer.percent}%" else formatSize(transfer.transferred),
+                                            color = Accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (transfer.total > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { (transfer.percent.coerceIn(0, 100)) / 100f },
+                                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            color = Accent,
+                                            trackColor = Surface
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            color = Accent,
+                                            trackColor = Surface
+                                        )
+                                    }
+                                    if (transfer.speedMBps > 0.0) {
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f MB/s", transfer.speedMBps),
+                                            color = TextMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route
+                NavigationBar(containerColor = Surface, contentColor = TextMuted) {
                 NavigationBarItem(
                     icon = {
                         Icon(
@@ -218,6 +293,7 @@ fun MainScreen(
                     onClick = { navController.navigate("settings") },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = Accent.copy(alpha = 0.15f), unselectedIconColor = TextMuted, unselectedTextColor = TextMuted)
                 )
+            }
             }
         },
         containerColor = BgBase

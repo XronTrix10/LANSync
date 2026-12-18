@@ -16,6 +16,7 @@ type TransferProgress struct {
 	Percent     int     `json:"percent"`
 	SpeedMBps   float64 `json:"speedMBps"`
 	ETASeconds  int     `json:"etaSeconds"`
+	Direction   string  `json:"direction,omitempty"` // "upload" (sending) or "download" (receiving)
 }
 
 // DeviceIdentity is now strictly used for Discovery (Broadcast/Ping)

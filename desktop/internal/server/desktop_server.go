@@ -85,6 +85,91 @@ type ServerCallbacks struct {
 	OnAutoConnectRequested func(req models.AutoConnectPayload)
 	OnAutoConnectDisabled  func(req models.AutoConnectPayload)
 	OnCancelTransfers      func(ip string)
+	OnTransferProgress     func(progress models.TransferProgress)
+	OnTransferComplete     func(id string)
+}
+
+type transferProgressTracker struct {
+	id          string
+	filename    string
+	direction   string
+	total       int64
+	transferred int64
+	lastEmit    time.Time
+	lastBytes   int64
+	onProgress  func(models.TransferProgress)
+}
+
+func newTransferProgressTracker(prefix, filename, direction string, total int64, onProgress func(models.TransferProgress)) *transferProgressTracker {
+	return &transferProgressTracker{
+		id:         fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano()),
+		filename:   filename,
+		direction:  direction,
+		total:      total,
+		lastEmit:   time.Now(),
+		onProgress: onProgress,
+	}
+}
+
+func (t *transferProgressTracker) add(n int) {
+	if n <= 0 || t.onProgress == nil {
+		return
+	}
+	t.transferred += int64(n)
+	now := time.Now()
+	elapsed := now.Sub(t.lastEmit).Seconds()
+	if elapsed < 0.25 && (t.total <= 0 || t.transferred < t.total) {
+		return
+	}
+	speedBps := 0.0
+	if elapsed > 0 {
+		speedBps = float64(t.transferred-t.lastBytes) / elapsed
+	}
+	eta := 0
+	if speedBps > 0 && t.total > t.transferred {
+		eta = int(float64(t.total-t.transferred) / speedBps)
+	}
+	percent := 0
+	if t.total > 0 {
+		percent = int((float64(t.transferred) / float64(t.total)) * 100)
+		if percent > 100 {
+			percent = 100
+		}
+	}
+	t.onProgress(models.TransferProgress{
+		ID:          t.id,
+		Filename:    t.filename,
+		Total:       t.total,
+		Transferred: t.transferred,
+		Percent:     percent,
+		SpeedMBps:   speedBps / 1024 / 1024,
+		ETASeconds:  eta,
+		Direction:   t.direction,
+	})
+	t.lastEmit = now
+	t.lastBytes = t.transferred
+}
+
+type progressReader struct {
+	r       io.Reader
+	tracker *transferProgressTracker
+}
+
+func (pr *progressReader) Read(p []byte) (int, error) {
+	n, err := pr.r.Read(p)
+	pr.tracker.add(n)
+	return n, err
+}
+
+type progressResponseWriter struct {
+	http.ResponseWriter
+	tracker *transferProgressTracker
+}
+
+func (pw *progressResponseWriter) Write(p []byte) (int, error) {
+	n, err := pw.ResponseWriter.Write(p)
+	pw.tracker.add(n)
+	return n, err
 }
 
 type DesktopServer struct {
@@ -474,9 +559,26 @@ func (s *DesktopServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(absPhysical)))
+	filename := filepath.Base(absPhysical)
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeContent(w, r, filepath.Base(absPhysical), info.ModTime(), f)
+
+	if s.callbacks.OnTransferProgress != nil {
+		tracker := newTransferProgressTracker("srv_ul", filename, "upload", info.Size(), s.callbacks.OnTransferProgress)
+		s.callbacks.OnTransferProgress(models.TransferProgress{
+			ID:        tracker.id,
+			Filename:  filename,
+			Total:     info.Size(),
+			Direction: "upload",
+		})
+		if s.callbacks.OnTransferComplete != nil {
+			defer s.callbacks.OnTransferComplete(tracker.id)
+		}
+		http.ServeContent(&progressResponseWriter{ResponseWriter: w, tracker: tracker}, r, filename, info.ModTime(), f)
+		return
+	}
+
+	http.ServeContent(w, r, filename, info.ModTime(), f)
 }
 
 func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
@@ -518,8 +620,27 @@ func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 			dst, err := os.Create(filepath.Join(absPhysical, filename))
 			if err == nil {
-				_, copyErr := io.Copy(dst, &ctxReader{r: part, ctx: transferCtx})
+				var reader io.Reader = &ctxReader{r: part, ctx: transferCtx}
+				var tracker *transferProgressTracker
+				if s.callbacks.OnTransferProgress != nil {
+					total := r.ContentLength
+					if total < 0 {
+						total = 0
+					}
+					tracker = newTransferProgressTracker("srv_dl", filename, "download", total, s.callbacks.OnTransferProgress)
+					s.callbacks.OnTransferProgress(models.TransferProgress{
+						ID:        tracker.id,
+						Filename:  filename,
+						Total:     total,
+						Direction: "download",
+					})
+					reader = &progressReader{r: reader, tracker: tracker}
+				}
+				_, copyErr := io.Copy(dst, reader)
 				dst.Close()
+				if tracker != nil && s.callbacks.OnTransferComplete != nil {
+					s.callbacks.OnTransferComplete(tracker.id)
+				}
 
 				if copyErr != nil {
 					os.Remove(dst.Name())

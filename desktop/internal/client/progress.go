@@ -58,6 +58,11 @@ func (pt *ProgressTracker) Read(p []byte) (int, error) {
 				percent = int((float64(pt.transferred) / float64(pt.total)) * 100)
 			}
 
+			direction := "download"
+			if len(pt.id) >= 2 && pt.id[:2] == "ul" {
+				direction = "upload"
+			}
+
 			payload := models.TransferProgress{
 				ID:          pt.id,
 				Filename:    pt.filename,
@@ -66,6 +71,7 @@ func (pt *ProgressTracker) Read(p []byte) (int, error) {
 				Percent:     percent,
 				SpeedMBps:   speedBps / 1024 / 1024,
 				ETASeconds:  eta,
+				Direction:   direction,
 			}
 
 			runtime.EventsEmit(pt.ctx, "transfer_progress", payload)

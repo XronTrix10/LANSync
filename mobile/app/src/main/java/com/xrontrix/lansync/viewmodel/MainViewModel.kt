@@ -27,6 +27,17 @@ data class DiscoveredDevice(
     val deviceId: String = ""
 )
 
+data class ActiveTransfer(
+    val id: String,
+    val filename: String,
+    val total: Long,
+    val transferred: Long,
+    val percent: Int,
+    val speedMBps: Double,
+    val etaSeconds: Int,
+    val direction: String // "upload" (sending) or "download" (receiving)
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application), BridgeCallback {
 
     private val context: Context get() = getApplication<Application>().applicationContext
@@ -47,6 +58,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     val remoteFiles = mutableStateOf<List<FileInfo>>(emptyList())
     val isLoadingFiles = mutableStateOf(false)
     val discoveredDevices = mutableStateOf<List<DiscoveredDevice>>(emptyList())
+    val activeTransfers = mutableStateOf<Map<String, ActiveTransfer>>(emptyMap())
     val clearIPInputTrigger = mutableIntStateOf(0)
 
     private lateinit var prefsManager: PreferencesManager
@@ -369,9 +381,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         runOnUiThread {
             if (activeDeviceIP.value == ip) {
                 activeDeviceIP.value = null
+                activeTransfers.value = emptyMap()
                 onToggleForegroundService?.invoke(false)
             }
             Toast.makeText(context, "Device disconnected: $ip", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onTransferProgress(jsonString: String?) {
+        if (jsonString == null) return
+        runCatching {
+            val obj = JSONObject(jsonString)
+            val transfer = ActiveTransfer(
+                id = obj.getString("id"),
+                filename = obj.optString("filename", "File"),
+                total = obj.optLong("total", 0L),
+                transferred = obj.optLong("transferred", 0L),
+                percent = obj.optInt("percent", 0),
+                speedMBps = obj.optDouble("speedMBps", 0.0),
+                etaSeconds = obj.optInt("etaSeconds", 0),
+                direction = obj.optString("direction", "download")
+            )
+            runOnUiThread {
+                activeTransfers.value = activeTransfers.value + (transfer.id to transfer)
+            }
+        }
+    }
+
+    override fun onTransferComplete(id: String?) {
+        if (id == null) return
+        runOnUiThread {
+            activeTransfers.value = activeTransfers.value - id
         }
     }
 

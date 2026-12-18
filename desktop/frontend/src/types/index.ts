@@ -16,6 +16,7 @@ export interface TransferProgress {
   percent: number;
   speedMBps: number;
   etaSeconds: number;
+  direction?: "upload" | "download";
 }
 
 export interface Toast {

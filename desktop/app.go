@@ -55,6 +55,12 @@ func (a *App) startup(ctx context.Context) {
 		OnAutoConnectDisabled: func(req models.AutoConnectPayload) {
 			runtime.EventsEmit(a.ctx, "autoconnect_disabled", req)
 		},
+		OnTransferProgress: func(progress models.TransferProgress) {
+			runtime.EventsEmit(a.ctx, "transfer_progress", progress)
+		},
+		OnTransferComplete: func(id string) {
+			runtime.EventsEmit(a.ctx, "transfer_complete", id)
+		},
 	})
 
 	go a.desktopServer.Start("34931")

@@ -49,6 +49,8 @@ type BridgeCallback interface {
 	OnDevicesDiscovered(jsonString string)
 	OnAutoConnectRequested(ip string, deviceName string, deviceId string)
 	OnAutoConnectDisabled(ip string, deviceName string, deviceId string)
+	OnTransferProgress(jsonString string)
+	OnTransferComplete(id string)
 }
 
 type androidBridgeProxy struct{ cb BridgeCallback }
@@ -114,6 +116,17 @@ func StartupWithCallback(cb BridgeCallback) {
 		OnAutoConnectDisabled: func(req models.AutoConnectPayload) {
 			if cbProxy != nil && cbProxy.cb != nil {
 				cbProxy.cb.OnAutoConnectDisabled(req.IP, req.DeviceName, req.DeviceID)
+			}
+		},
+		OnTransferProgress: func(progress models.TransferProgress) {
+			if cbProxy != nil && cbProxy.cb != nil {
+				jsonBytes, _ := json.Marshal(progress)
+				cbProxy.cb.OnTransferProgress(string(jsonBytes))
+			}
+		},
+		OnTransferComplete: func(id string) {
+			if cbProxy != nil && cbProxy.cb != nil {
+				cbProxy.cb.OnTransferComplete(id)
 			}
 		},
 	})
