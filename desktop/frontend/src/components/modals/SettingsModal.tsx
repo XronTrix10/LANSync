@@ -8,9 +8,11 @@ interface Props {
   isOpen: boolean;
   deviceName: string;
   sharedDir: string;
+  downloadDir: string;
   homeDir: string;
   setDeviceName: (name: string) => void;
   setSharedDir: (dir: string) => void;
+  setDownloadDir: (dir: string) => void;
   onClose: () => void;
   onSave: () => void;
 }
@@ -19,9 +21,11 @@ export function SettingsModal({
   isOpen,
   deviceName,
   sharedDir,
+  downloadDir,
   homeDir,
   setDeviceName,
   setSharedDir,
+  setDownloadDir,
   onClose,
   onSave,
 }: Props) {
@@ -40,6 +44,10 @@ export function SettingsModal({
     // Reset state to saved config if they cancel
     GetSharedDir().then(setSharedDir);
     GetDeviceName().then(setDeviceName);
+    const goApp = (window as any)?.go?.main?.App;
+    if (typeof goApp?.GetDownloadDir === "function") {
+      goApp.GetDownloadDir().then(setDownloadDir);
+    }
   };
 
   return (
@@ -65,7 +73,7 @@ export function SettingsModal({
         </div>
 
         {/* SHARED FOLDER FIELD */}
-        <div className="mb-6">
+        <div className="mb-4">
           <label className="block text-[10px] font-bold text-dull mb-1.5 uppercase tracking-wider">
             Shared Directory
           </label>
@@ -80,6 +88,30 @@ export function SettingsModal({
               onClick={async () => {
                 const selectedPath = await SelectDirectory();
                 if (selectedPath) setSharedDir(selectedPath);
+              }}
+              className="px-3 py-2 bg-border border border-border hover:border-border2 text-text rounded-lg font-medium hover:bg-border2 transition-colors whitespace-nowrap"
+            >
+              Browse
+            </button>
+          </div>
+        </div>
+
+        {/* DOWNLOAD FOLDER FIELD */}
+        <div className="mb-6">
+          <label className="block text-[10px] font-bold text-dull mb-1.5 uppercase tracking-wider">
+            Download Directory
+          </label>
+          <div className="flex gap-2">
+            <div
+              className="flex-1 px-3 py-2 bg-bg-base border border-border rounded-lg text-sm text-text truncate flex items-center"
+              title={downloadDir}
+            >
+              {displayPath(downloadDir) || "~/Downloads/LANSync"}
+            </div>
+            <button
+              onClick={async () => {
+                const selectedPath = await SelectDirectory();
+                if (selectedPath) setDownloadDir(selectedPath);
               }}
               className="px-3 py-2 bg-border border border-border hover:border-border2 text-text rounded-lg font-medium hover:bg-border2 transition-colors whitespace-nowrap"
             >

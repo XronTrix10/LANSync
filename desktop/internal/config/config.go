@@ -9,9 +9,10 @@ import (
 )
 
 type Config struct {
-	DeviceName string `json:"deviceName"`
-	SharedDir  string `json:"sharedDir"`
-	DeviceID   string `json:"deviceId"`
+	DeviceName  string `json:"deviceName"`
+	SharedDir   string `json:"sharedDir"`
+	DownloadDir string `json:"downloadDir"`
+	DeviceID    string `json:"deviceId"`
 }
 
 func GetConfigPath() string {

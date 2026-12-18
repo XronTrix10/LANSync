@@ -53,6 +53,9 @@ func (a *App) startup(ctx context.Context) {
 	a.desktopServer = server.NewDesktopServer(a.sessionManager, a.clipboardManager)
 	a.desktopServer.SetContext(ctx)
 	a.desktopServer.SetPowerManager(a.powerManager)
+	a.desktopServer.SetDownloadDirProvider(func() string {
+		return a.GetDownloadDir()
+	})
 	a.desktopServer.SetCallbacks(server.ServerCallbacks{
 		OnConnectionRequested: func(req models.ConnectionRequest) {
 			runtime.EventsEmit(a.ctx, "connection_requested", req)
@@ -263,6 +266,19 @@ func (a *App) SaveSharedDir(path string) error {
 		a.desktopServer.SharedDir = path
 	}
 	return err
+}
+func (a *App) GetDownloadDir() string {
+	cfg := config.Load()
+	if cfg.DownloadDir == "" {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, "Downloads", "LANSync")
+	}
+	return cfg.DownloadDir
+}
+func (a *App) SaveDownloadDir(path string) error {
+	cfg := config.Load()
+	cfg.DownloadDir = path
+	return config.Save(cfg)
 }
 func (a *App) ShareClipboardText(ip string, port string) error {
 	if a.sessionManager.GetOutboundToken(ip) == "" {

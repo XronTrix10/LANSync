@@ -20,6 +20,8 @@ export function GetDeviceID():Promise<string>;
 
 export function GetDeviceName():Promise<string>;
 
+export function GetDownloadDir():Promise<string>;
+
 export function GetHomeDir():Promise<string>;
 
 export function GetHostName():Promise<string>;
@@ -51,6 +53,8 @@ export function RequestConnection(arg1:string,arg2:string):Promise<models.Connec
 export function ResolveAutoConnect(arg1:string,arg2:boolean):Promise<void>;
 
 export function SaveDeviceName(arg1:string):Promise<void>;
+
+export function SaveDownloadDir(arg1:string):Promise<void>;
 
 export function SaveSharedDir(arg1:string):Promise<void>;
 

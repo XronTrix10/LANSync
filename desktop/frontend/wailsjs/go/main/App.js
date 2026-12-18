@@ -38,6 +38,10 @@ export function GetDeviceName() {
   return window['go']['main']['App']['GetDeviceName']();
 }
 
+export function GetDownloadDir() {
+  return window['go']['main']['App']['GetDownloadDir']();
+}
+
 export function GetHomeDir() {
   return window['go']['main']['App']['GetHomeDir']();
 }
@@ -100,6 +104,10 @@ export function ResolveAutoConnect(arg1, arg2) {
 
 export function SaveDeviceName(arg1) {
   return window['go']['main']['App']['SaveDeviceName'](arg1);
+}
+
+export function SaveDownloadDir(arg1) {
+  return window['go']['main']['App']['SaveDownloadDir'](arg1);
 }
 
 export function SaveSharedDir(arg1) {

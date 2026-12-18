@@ -138,7 +138,7 @@ func (c *AndroidClient) RequestConnection(targetIP string, targetPort string, my
 
 	if result.Accepted {
 		c.sessionManager.RegisterSession(targetIP, tokenForB, result.TokenForA)
-		go c.startHeartbeatLoop(targetIP, targetPort)
+		go c.startHeartbeatLoop(targetIP, targetPort, result.TokenForA)
 
 		if result.DeviceName == "" {
 			result.DeviceName = "Unknown Device"
@@ -202,11 +202,11 @@ func (c *AndroidClient) DisableAutoConnect(targetIP, targetPort, myDeviceID, myD
 	return nil
 }
 
-func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string) {
+func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string, initialToken string) {
 	for {
 		time.Sleep(5 * time.Second)
 		token := c.sessionManager.GetOutboundToken(targetIP)
-		if token == "" {
+		if token == "" || token != initialToken {
 			return
 		}
 		req, _ := http.NewRequest("GET", fmt.Sprintf("http://%s:%s/api/ping", targetIP, targetPort), nil)
@@ -215,7 +215,12 @@ func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string) {
 
 		resp, err := client.Do(req)
 		if err != nil || resp.StatusCode != http.StatusOK {
-			c.sessionManager.RemoveSession(targetIP)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if !c.sessionManager.RemoveSessionIfOutboundToken(targetIP, initialToken) {
+				return
+			}
 			CancelClientTransfersForIP(targetIP)
 
 			if c.OnConnectionDrop != nil {

@@ -38,7 +38,10 @@ var (
 	mobileLocalIP string
 	ipMutex       sync.RWMutex
 
-	cbProxy *androidBridgeProxy
+	cbProxy       *androidBridgeProxy
+	startupMu     sync.Mutex
+	initialized   bool
+	serverStarted bool
 )
 
 // ── Updated Interface for Kotlin ──
@@ -66,11 +69,26 @@ func UpdateLocalIP(ip string) {
 }
 
 func StartupWithCallback(cb BridgeCallback) {
+	startupMu.Lock()
+	defer startupMu.Unlock()
+
+	if cbProxy == nil {
+		cbProxy = &androidBridgeProxy{cb: cb}
+	} else {
+		cbProxy.cb = cb
+	}
+
+	if initialized {
+		return
+	}
+	initialized = true
+
 	ctx, cancel = context.WithCancel(context.Background())
-	cbProxy = &androidBridgeProxy{cb}
 
 	sessionManager = auth.NewSessionManager(func(droppedIP string) {
-		cb.OnDeviceDropped(droppedIP)
+		if cbProxy != nil && cbProxy.cb != nil {
+			cbProxy.cb.OnDeviceDropped(droppedIP)
+		}
 	})
 
 	clipboardManager = clipboard.NewClipboardManager(ctx, sessionManager, true)
@@ -87,6 +105,7 @@ func StartupWithCallback(cb BridgeCallback) {
 	desktopServer = server.NewDesktopServer(sessionManager, clipboardManager)
 	desktopServer.SetContext(ctx)
 	desktopServer.SetSharedDirProvider(getExposedDir)
+	desktopServer.SetDownloadDirProvider(getDownloadDir)
 	desktopServer.SetAllowEmptyMissingDir(true)
 	desktopServer.SetIdentityProvider(func() models.DeviceIdentity {
 		return models.DeviceIdentity{
@@ -167,6 +186,15 @@ func UpdateDownloadDir(dir string) {
 	dlMutex.Unlock()
 }
 
+func getDownloadDir() string {
+	dlMutex.RLock()
+	defer dlMutex.RUnlock()
+	if currentDownloadDir == "" {
+		return "/storage/emulated/0/Download/LANSync"
+	}
+	return currentDownloadDir
+}
+
 func getExposedDir() string {
 	dirMutex.RLock()
 	defer dirMutex.RUnlock()
@@ -241,14 +269,22 @@ func MakeDirectory(ip string, port string, dir string, name string) error {
 }
 
 func StartMobileServer() {
-	if desktopServer == nil {
+	startupMu.Lock()
+	if desktopServer == nil || serverStarted {
+		startupMu.Unlock()
 		return
 	}
+	serverStarted = true
+	startupMu.Unlock()
 	go desktopServer.Start("34931")
 }
 
 func Shutdown() {
-	if cancel != nil {
-		cancel()
+	startupMu.Lock()
+	defer startupMu.Unlock()
+	// Keep the Go server/session alive across Activity recreations (e.g. Share Sheet).
+	// Just detach the destroyed Activity's callback reference.
+	if cbProxy != nil {
+		cbProxy.cb = nil
 	}
 }

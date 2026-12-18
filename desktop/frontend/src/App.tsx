@@ -40,6 +40,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [deviceName, setDeviceName] = useState("");
   const [sharedDir, setSharedDir] = useState("");
+  const [downloadDir, setDownloadDir] = useState("");
   const [homeDir, setHomeDir] = useState("");
   const [uploading, setUploading] = useState(false);
   const [incomingAutoConnectReq, setIncomingAutoConnectReq] =
@@ -164,6 +165,10 @@ export default function App() {
     GetDeviceName().then(setDeviceName);
     GetHomeDir().then(setHomeDir);
     GetSharedDir().then(setSharedDir);
+    const goApp = (window as any)?.go?.main?.App;
+    if (typeof goApp?.GetDownloadDir === "function") {
+      goApp.GetDownloadDir().then(setDownloadDir);
+    }
 
     const networkPoll = setInterval(
       () => GetLocalIPs().then(setLocalIPs),
@@ -265,6 +270,10 @@ export default function App() {
     try {
       await SaveDeviceName(deviceName);
       await SaveSharedDir(sharedDir);
+      const goApp = (window as any)?.go?.main?.App;
+      if (downloadDir && typeof goApp?.SaveDownloadDir === "function") {
+        await goApp.SaveDownloadDir(downloadDir);
+      }
       setShowSettings(false);
       showToast("Settings saved", "success");
     } catch {
@@ -363,9 +372,11 @@ export default function App() {
         isOpen={showSettings}
         deviceName={deviceName}
         sharedDir={sharedDir}
+        downloadDir={downloadDir}
         homeDir={homeDir}
         setDeviceName={setDeviceName}
         setSharedDir={setSharedDir}
+        setDownloadDir={setDownloadDir}
         onClose={() => setShowSettings(false)}
         onSave={handleSaveSettings}
       />

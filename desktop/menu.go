@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	stdruntime "runtime"
 
 	"github.com/wailsapp/wails/v2/pkg/menu"
@@ -131,11 +130,7 @@ func (a *App) openDownloadsFolder() {
 	if a.ctx == nil {
 		return
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
-	}
-	dir := filepath.Join(home, "Downloads", "LANSync")
+	dir := a.GetDownloadDir()
 	_ = os.MkdirAll(dir, 0755)
-	runtime.BrowserOpenURL(a.ctx, "file://"+filepath.ToSlash(dir))
+	runtime.BrowserOpenURL(a.ctx, "file://"+dir)
 }

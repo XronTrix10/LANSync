@@ -92,10 +92,21 @@ class FileTransferManager(private val context: Context) {
         ).build()
     }
 
-    private fun uploadSingleFile(ip: String, token: String, remotePath: String, uri: Uri, fileName: String): Boolean {
+    private fun uploadSingleFile(
+        ip: String,
+        token: String,
+        remotePath: String,
+        uri: Uri,
+        fileName: String,
+        toDownloads: Boolean = false
+    ): Boolean {
         return runCatching {
-            val encodedPath = URLEncoder.encode(remotePath, "UTF-8").replace("+", "%20")
-            val url = URL("http://$ip:34931/api/files/upload?dir=$encodedPath")
+            val url = if (toDownloads) {
+                URL("http://$ip:34931/api/files/upload?target=downloads")
+            } else {
+                val encodedPath = URLEncoder.encode(remotePath, "UTF-8").replace("+", "%20")
+                URL("http://$ip:34931/api/files/upload?dir=$encodedPath")
+            }
             val connection = url.openConnection() as HttpURLConnection
             val boundary = "Boundary-${System.currentTimeMillis()}"
 
@@ -128,7 +139,14 @@ class FileTransferManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun uploadFiles(ip: String, currentPath: String, uris: List<Uri>, onComplete: () -> Unit, onWakeLockChanged: (Boolean) -> Unit = {}) {
+    fun uploadFiles(
+        ip: String,
+        currentPath: String,
+        uris: List<Uri>,
+        toDownloads: Boolean = false,
+        onComplete: () -> Unit,
+        onWakeLockChanged: (Boolean) -> Unit = {}
+    ) {
         val token = Bridge.getSessionToken(ip)
         if (token.isEmpty()) return
 
@@ -162,7 +180,7 @@ class FileTransferManager(private val context: Context) {
 
                     notificationManager.notify(notificationId, builder.build())
 
-                    if (uploadSingleFile(ip, token, currentPath, uri, fileName)) {
+                    if (uploadSingleFile(ip, token, currentPath, uri, fileName, toDownloads = toDownloads)) {
                         successCount++
                         builder.setContentTitle("Upload Complete").setContentText(fileName)
                     } else {

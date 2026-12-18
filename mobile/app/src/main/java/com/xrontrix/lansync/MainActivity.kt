@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import bridge.Bridge
+import com.xrontrix.lansync.data.DirectShareHelper
 import com.xrontrix.lansync.data.PreferencesManager
 import com.xrontrix.lansync.network.FileTransferManager
 import com.xrontrix.lansync.ui.MainScreen
@@ -102,6 +103,8 @@ class MainActivity : ComponentActivity() {
 
         runCatching { Bridge.startMobileServer() }.onFailure { it.printStackTrace() }
 
+        handleShareIntent(intent)
+
         setContent {
             LansyncTheme {
                 MainScreen(
@@ -184,6 +187,49 @@ class MainActivity : ComponentActivity() {
             }
         }
         return null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val uris = mutableListOf<Uri>()
+        when (action) {
+            Intent.ACTION_SEND -> {
+                val singleUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (singleUri != null) uris.add(singleUri)
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val multipleUris: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (multipleUris != null) uris.addAll(multipleUris)
+            }
+        }
+
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val shortcutId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
+        val targetIp = DirectShareHelper.ipFromShortcutId(shortcutId)
+
+        if (uris.isNotEmpty() || !sharedText.isNullOrBlank()) {
+            viewModel.handleIncomingShare(uris, sharedText, targetIp)
+            intent.action = Intent.ACTION_MAIN
+        }
     }
 
     override fun onDestroy() {

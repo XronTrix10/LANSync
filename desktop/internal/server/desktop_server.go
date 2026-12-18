@@ -181,6 +181,7 @@ type DesktopServer struct {
 	callbacks          ServerCallbacks
 	getIdentity        func() models.DeviceIdentity
 	getSharedDir       func() string
+	getDownloadDir     func() string
 	pendingAutoConnect map[string]chan bool
 	pendingRequests    map[string]chan bool
 	SharedDir          string
@@ -213,6 +214,7 @@ func (s *DesktopServer) SetContext(ctx context.Context)           { s.ctx = ctx 
 func (s *DesktopServer) SetCallbacks(cb ServerCallbacks)          { s.callbacks = cb }
 func (s *DesktopServer) SetIdentityProvider(fn func() models.DeviceIdentity) { s.getIdentity = fn }
 func (s *DesktopServer) SetSharedDirProvider(fn func() string)    { s.getSharedDir = fn }
+func (s *DesktopServer) SetDownloadDirProvider(fn func() string)  { s.getDownloadDir = fn }
 func (s *DesktopServer) SetAllowEmptyMissingDir(allow bool)       { s.allowEmptyMissing = allow }
 func (s *DesktopServer) SetPowerManager(pm *power.Manager)        { s.powerManager = pm }
 
@@ -221,6 +223,19 @@ func (s *DesktopServer) getBaseDir() string {
 		return s.getSharedDir()
 	}
 	return s.SharedDir
+}
+
+func (s *DesktopServer) getDefaultDownloadDir() string {
+	if s.getDownloadDir != nil {
+		if dir := s.getDownloadDir(); dir != "" {
+			return dir
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return s.getBaseDir()
+	}
+	return filepath.Join(home, "Downloads", "LANSync")
 }
 
 func (s *DesktopServer) identity() models.DeviceIdentity {
@@ -345,7 +360,7 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 			go func(ip, port, token string) {
 				for {
 					time.Sleep(5 * time.Second)
-					if s.sessionManager.GetOutboundToken(ip) == "" {
+					if s.sessionManager.GetOutboundToken(ip) != token {
 						break
 					}
 					pingReq, _ := http.NewRequest("GET", fmt.Sprintf("http://%s:%s/api/ping", ip, port), nil)
@@ -357,7 +372,9 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 						if resp != nil {
 							resp.Body.Close()
 						}
-						s.sessionManager.RemoveSession(ip)
+						if !s.sessionManager.RemoveSessionIfOutboundToken(ip, token) {
+							break
+						}
 						CancelTransfersForIP(ip)
 						if s.callbacks.OnCancelTransfers != nil {
 							s.callbacks.OnCancelTransfers(ip)
@@ -590,10 +607,16 @@ func (s *DesktopServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
-	absPhysical, _, err := s.resolvePath(r.URL.Query().Get("dir"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	var absPhysical string
+	var err error
+	if r.URL.Query().Get("target") == "downloads" {
+		absPhysical = s.getDefaultDownloadDir()
+	} else {
+		absPhysical, _, err = s.resolvePath(r.URL.Query().Get("dir"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	os.MkdirAll(absPhysical, 0755)
