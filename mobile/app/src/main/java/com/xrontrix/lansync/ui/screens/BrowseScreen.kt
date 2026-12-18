@@ -244,8 +244,9 @@ fun BrowseScreen(
                             focusedTextColor = TextPrimary
                         ),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .heightIn(min = 50.dp)
                             .onFocusChanged { isSearchFocused = it.isFocused }
                             .border(
                                 width = 1.dp,
@@ -281,6 +282,8 @@ fun BrowseScreen(
                             color = TextPrimary,
                             fontWeight = FontWeight.Black,
                             fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
 
@@ -374,7 +377,7 @@ fun BrowseScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.padding(32.dp)
                         ) {
-                            if (isSearchActive) {
+                            if (isSearchActive && searchQuery.isNotBlank()) {
                                 Icon(painter = painterResource(R.drawable.search), contentDescription = null, modifier = Modifier.size(48.dp), tint = TextMuted.copy(alpha = 0.5f))
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text("No matching files found", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -605,7 +608,14 @@ fun FileRowItem(file: FileInfo, isSelected: Boolean, onClick: () -> Unit) {
         }
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(file.name, color = if (file.isDir) TextPrimary else (if (isSelected) Accent else TextMuted), fontSize = 14.sp, fontWeight = if (file.isDir || isSelected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+            Text(
+                file.name,
+                color = if (file.isDir) TextPrimary else (if (isSelected) Accent else TextMuted),
+                fontSize = 14.sp,
+                fontWeight = if (file.isDir || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
             if (!file.isDir) Text(formatSize(file.size), color = TextMuted.copy(alpha = 0.7f), fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
         }
     }
@@ -620,7 +630,7 @@ fun formatSize(size: Long): String {
     if (size <= 0) return "0 B"
 
     val units = arrayOf("B", "KB", "MB", "GB", "TB")
-    val digitGroups = (log10(size.toDouble()) / log10(1024.0)).toInt()
+    val digitGroups = (log10(size.toDouble()) / log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
 
     return String.format(
         Locale.US,
