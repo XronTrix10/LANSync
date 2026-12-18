@@ -1,12 +1,29 @@
-import { ChevronUp, RefreshCw, Search, X } from "lucide-react";
+import {
+  ChevronUp,
+  ClipboardPaste,
+  FolderPlus,
+  FolderUp,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Upload,
+  X,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 
 interface Props {
   currentPath: string;
   parentPath: string;
   deviceRootPath: string;
   loading: boolean;
+  uploading: boolean;
   disabled: boolean;
   onNavigate: (path: string) => void;
+  onUploadFiles: () => void;
+  onUploadFolder: () => void;
+  onCreateFolderClick: () => void;
+  onShareClipboard: () => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   isSearchActive: boolean;
@@ -18,13 +35,25 @@ export function BrowserToolbar({
   parentPath,
   deviceRootPath,
   loading,
+  uploading,
   disabled,
   onNavigate,
+  onUploadFiles,
+  onUploadFolder,
+  onCreateFolderClick,
+  onShareClipboard,
   searchQuery,
   setSearchQuery,
   isSearchActive,
   setIsSearchActive,
 }: Props) {
+  const [showAddMenu, setShowAddMenu] = useState(false);
+
+  useEffect(() => {
+    const handleClickOutside = () => setShowAddMenu(false);
+    if (showAddMenu) document.addEventListener("click", handleClickOutside);
+    return () => document.removeEventListener("click", handleClickOutside);
+  }, [showAddMenu]);
   // ── Path Calculations ──
   const cleanPath = (p: string) =>
     p ? p.replace(/\\/g, "/").replace(/\/+/g, "/") : "";
@@ -169,6 +198,68 @@ export function BrowserToolbar({
             <Search size={12} /> Search
           </button>
         )}
+
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <button
+            onClick={() => setShowAddMenu((prev) => !prev)}
+            disabled={disabled}
+            title="Add files or folder"
+            className={`p-2 rounded-lg border transition-all disabled:opacity-40 ${showAddMenu
+              ? "bg-panel text-accent border-accent/40"
+              : "bg-accent text-bg-base border-transparent hover:bg-accent/80"
+              }`}
+          >
+            {uploading ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Plus
+                size={15}
+                className={`transition-transform duration-200 ${showAddMenu ? "rotate-45" : ""}`}
+              />
+            )}
+          </button>
+
+          {showAddMenu && (
+            <div className="absolute right-0 top-full mt-2 z-50 w-44 rounded-xl bg-panel border border-border shadow-[0_8px_30px_rgb(0,0,0,0.5)] p-1.5 flex flex-col gap-1">
+              <button
+                onClick={() => {
+                  setShowAddMenu(false);
+                  onUploadFiles();
+                }}
+                className="w-full rounded-lg flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-purple hover:bg-purple/15 transition-colors"
+              >
+                <Upload size={14} /> Upload Files
+              </button>
+              <button
+                onClick={() => {
+                  setShowAddMenu(false);
+                  onUploadFolder();
+                }}
+                className="w-full rounded-lg flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-gold hover:bg-gold/15 transition-colors"
+              >
+                <FolderUp size={14} /> Upload Folder
+              </button>
+              <button
+                onClick={() => {
+                  setShowAddMenu(false);
+                  onCreateFolderClick();
+                }}
+                className="w-full rounded-lg flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-accent hover:bg-accent/15 transition-colors"
+              >
+                <FolderPlus size={14} /> Create Folder
+              </button>
+            </div>
+          )}
+        </div>
+
+        <button
+          onClick={onShareClipboard}
+          disabled={disabled}
+          title="Share Clipboard"
+          className="p-2 rounded-lg text-black bg-purple border border-purple/25 hover:bg-purple/80 disabled:opacity-40 transition-all"
+        >
+          <ClipboardPaste size={15} />
+        </button>
       </div>
     </div>
   );

@@ -1,14 +1,4 @@
-import {
-  ClipboardPaste,
-  CloudUpload,
-  FolderPlus,
-  FolderUp,
-  Layers,
-  Loader2,
-  Plus,
-  Search,
-  Upload,
-} from "lucide-react";
+import { CloudUpload, Layers, Loader2, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileInfo } from "../types";
 import { BrowserToolbar } from "./BrowserToolbar";
@@ -54,7 +44,6 @@ export function FileBrowser({
 }: Props) {
   const [isDragging, setIsDragging] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showFabMenu, setShowFabMenu] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchActive, setIsSearchActive] = useState(false);
@@ -73,12 +62,6 @@ export function FileBrowser({
       f.name.toLowerCase().includes(searchQuery.toLowerCase()),
     );
   }, [files, searchQuery]);
-
-  useEffect(() => {
-    const handleClickOutside = () => setShowFabMenu(false);
-    if (showFabMenu) document.addEventListener("click", handleClickOutside);
-    return () => document.removeEventListener("click", handleClickOutside);
-  }, [showFabMenu]);
 
   // ── Drag and drop visual handlers ──────────────────────────────────────────
   const handleDragEnter = useCallback(
@@ -231,8 +214,13 @@ export function FileBrowser({
         parentPath={parentPath}
         deviceRootPath={deviceRootPath}
         loading={loading}
+        uploading={uploading}
         disabled={disabled}
         onNavigate={onNavigate}
+        onUploadFiles={onUploadFiles}
+        onUploadFolder={onUploadFolder}
+        onCreateFolderClick={() => setShowCreateModal(true)}
+        onShareClipboard={onShareClipboard}
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         isSearchActive={isSearchActive}
@@ -252,7 +240,7 @@ export function FileBrowser({
       </div>
 
       {/* ── File List Area ── */}
-      <div className="flex-1 overflow-y-auto scrollbar-thin relative pb-20">
+      <div className="flex-1 overflow-y-auto scrollbar-thin relative pb-2">
         {loading && files.length === 0 && (
           <div className="flex items-center justify-center gap-2 py-16 text-dull">
             <Loader2 size={16} className="animate-spin" />
@@ -268,7 +256,7 @@ export function FileBrowser({
               This folder is empty
             </p>
             <p className="text-[11px] text-dull">
-              Use the + button below to add files
+              Use the + button in the toolbar to add files
             </p>
           </div>
         )}
@@ -295,77 +283,6 @@ export function FileBrowser({
             disabled={disabled}
           />
         ))}
-      </div>
-
-      {/* ── Unified Floating Action Button Container ── */}
-      <div
-        className="absolute bottom-6 right-6 z-40 flex flex-col items-end gap-3"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Upload/Folder Menu */}
-        {showFabMenu && (
-          <div className="rounded-xl shadow-[0_8px_30px_rgb(0,0,0,0.5)] py-1.5 w-48 flex flex-col items-end gap-y-2 animate-in slide-in-from-bottom-2 fade-in duration-150">
-            <button
-              onClick={() => {
-                setShowFabMenu(false);
-                onUploadFiles();
-              }}
-              className="w-fit rounded-xl border border-purple/30 flex items-center gap-2.5 px-3 py-2.5 font-medium bg-purple/10 text-purple transition-colors backdrop-blur-md hover:text-text hover:bg-purple/80"
-            >
-              <Upload size={14} /> Upload Files
-            </button>
-            <button
-              onClick={() => {
-                setShowFabMenu(false);
-                onUploadFolder();
-              }}
-              className="w-fit rounded-xl border border-gold/30 flex items-center gap-2.5 px-3 py-2.5 font-medium bg-gold/10 text-gold transition-colors backdrop-blur-md hover:text-text hover:bg-gold/80"
-            >
-              <FolderUp size={14} /> Upload Folder
-            </button>
-            <button
-              onClick={() => {
-                setShowFabMenu(false);
-                setShowCreateModal(true);
-              }}
-              className="w-fit rounded-xl flex items-center border border-accent/30 gap-2.5 px-3 py-2.5 font-medium bg-accent/10 text-accent transition-colors backdrop-blur-md hover:text-text hover:bg-accent/90"
-            >
-              <FolderPlus size={14} /> Create Folder
-            </button>
-          </div>
-        )}
-
-        {/* ── Secondary FAB: Share Clipboard ── */}
-        <button
-          onClick={onShareClipboard}
-          disabled={disabled}
-          title="Share Clipboard"
-          className="size-12 flex items-center justify-center rounded-xl bg-panel text-purple border border-purple/25 hover:bg-purple/15 hover:backdrop-blur-md hover:border-purple/40 hover:scale-105 transition-all duration-200 disabled:opacity-50 disabled:scale-100 shrink-0"
-        >
-          <ClipboardPaste size={22} />
-        </button>
-
-        {/* ── Main FAB ── */}
-        <button
-          onClick={() => setShowFabMenu(!showFabMenu)}
-          disabled={disabled}
-          className={`
-            size-12 flex items-center justify-center shadow-lg transition-all duration-200 shrink-0
-            ${showFabMenu ? "bg-panel text-accent border border-accent/30 rounded-full" : "bg-accent rounded-xl text-bg-base hover:bg-accent/90 hover:scale-105 border border-transparent shadow-xl shadow-accent/20"}
-            disabled:opacity-50 disabled:scale-100
-          `}
-        >
-          {uploading ? (
-            <Loader2 size={24} className="animate-spin" />
-          ) : (
-            <Plus
-              size={24}
-              className={
-                showFabMenu ? "rotate-45" : "" + " transition-all duration-200"
-              }
-            />
-          )}
-        </button>
       </div>
     </div>
   );
