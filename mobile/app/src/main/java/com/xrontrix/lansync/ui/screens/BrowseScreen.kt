@@ -34,7 +34,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.ui.res.painterResource
 import com.xrontrix.lansync.R
 
-data class FileInfo(val name: String, val path: String, val size: Long, val isDir: Boolean)
+data class FileInfo(val name: String, val path: String, val size: Long, val isDir: Boolean, val modTime: String = "")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +77,7 @@ fun BrowseScreen(
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
+    var sortByRecent by remember { mutableStateOf(false) }
 
     // ── HOISTED MENU STATE ──
     var showAddMenu by remember { mutableStateOf(false) }
@@ -91,12 +92,22 @@ fun BrowseScreen(
         isSearchActive = false
     }
 
-    val displayFiles = remember(files, searchQuery) {
-        if (searchQuery.isBlank()) {
+    val displayFiles = remember(files, searchQuery, sortByRecent) {
+        val filtered = if (searchQuery.isBlank()) {
             files
         } else {
             files.filter { it.name.contains(searchQuery, ignoreCase = true) }
         }
+        filtered.sortedWith(
+            Comparator { a, b ->
+                if (a.isDir != b.isDir) return@Comparator if (a.isDir) -1 else 1
+                if (sortByRecent) {
+                    val timeCmp = b.modTime.compareTo(a.modTime)
+                    if (timeCmp != 0) return@Comparator timeCmp
+                }
+                a.name.lowercase(Locale.ROOT).compareTo(b.name.lowercase(Locale.ROOT))
+            }
+        )
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(contract = ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
@@ -286,6 +297,28 @@ fun BrowseScreen(
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+
+                        Surface(
+                            onClick = { sortByRecent = !sortByRecent },
+                            color = if (sortByRecent) Accent.copy(alpha = 0.15f) else Surface,
+                            contentColor = if (sortByRecent) Accent else TextMuted,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (sortByRecent) Accent.copy(alpha = 0.35f) else Panel),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (sortByRecent) "Recent" else "A-Z",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
 
                         Surface(
                             color = LightAccent.copy(alpha = 0.1f),

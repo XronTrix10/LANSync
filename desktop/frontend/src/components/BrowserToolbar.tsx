@@ -1,6 +1,8 @@
 import {
+  ArrowDownAZ,
   ChevronUp,
   ClipboardPaste,
+  Clock,
   FolderPlus,
   FolderUp,
   Loader2,
@@ -28,6 +30,8 @@ interface Props {
   setSearchQuery: (query: string) => void;
   isSearchActive: boolean;
   setIsSearchActive: (active: boolean) => void;
+  sortBy: "name" | "recent";
+  onToggleSort: () => void;
 }
 
 export function BrowserToolbar({
@@ -46,6 +50,8 @@ export function BrowserToolbar({
   setSearchQuery,
   isSearchActive,
   setIsSearchActive,
+  sortBy,
+  onToggleSort,
 }: Props) {
   const [showAddMenu, setShowAddMenu] = useState(false);
 
@@ -178,6 +184,32 @@ export function BrowserToolbar({
 
       {/* ── Actions ── */}
       <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          onClick={onToggleSort}
+          disabled={disabled}
+          title={
+            sortBy === "recent"
+              ? "Sorted by Recent (click for A-Z)"
+              : "Sorted A-Z (click for Recent)"
+          }
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-all disabled:opacity-30 ${
+            sortBy === "recent"
+              ? "text-accent bg-accent/10 border-accent/30 hover:bg-accent/15"
+              : "text-dull border-transparent hover:text-text hover:bg-panel hover:border-border"
+          }`}
+        >
+          {sortBy === "recent" ? (
+            <>
+              <Clock size={13} />
+              <span>Recent</span>
+            </>
+          ) : (
+            <>
+              <ArrowDownAZ size={14} />
+              <span>A-Z</span>
+            </>
+          )}
+        </button>
         <button
           onClick={() => onNavigate(currentPath)}
           disabled={disabled}

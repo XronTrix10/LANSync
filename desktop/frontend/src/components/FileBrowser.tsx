@@ -47,6 +47,7 @@ export function FileBrowser({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchActive, setIsSearchActive] = useState(false);
+  const [sortBy, setSortBy] = useState<"name" | "recent">("name");
 
   const dragCounter = useRef(0);
   const disabled = loading || uploading;
@@ -57,11 +58,20 @@ export function FileBrowser({
   }, [currentPath]);
 
   const displayFiles = useMemo(() => {
-    if (!searchQuery.trim()) return files;
-    return files.filter((f) =>
-      f.name.toLowerCase().includes(searchQuery.toLowerCase()),
-    );
-  }, [files, searchQuery]);
+    const filtered = !searchQuery.trim()
+      ? files
+      : files.filter((f) =>
+          f.name.toLowerCase().includes(searchQuery.toLowerCase()),
+        );
+    return [...filtered].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      if (sortBy === "recent") {
+        const cmp = (b.modTime || "").localeCompare(a.modTime || "");
+        if (cmp !== 0) return cmp;
+      }
+      return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+    });
+  }, [files, searchQuery, sortBy]);
 
   // ── Drag and drop visual handlers ──────────────────────────────────────────
   const handleDragEnter = useCallback(
@@ -225,6 +235,10 @@ export function FileBrowser({
         setSearchQuery={setSearchQuery}
         isSearchActive={isSearchActive}
         setIsSearchActive={setIsSearchActive}
+        sortBy={sortBy}
+        onToggleSort={() =>
+          setSortBy((prev) => (prev === "name" ? "recent" : "name"))
+        }
       />
 
       {/* ── Header Row ── */}

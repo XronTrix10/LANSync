@@ -431,7 +431,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                                 name = f.getString("name"),
                                 path = f.getString("path"),
                                 size = f.optLong("size", 0),
-                                isDir = f.getBoolean("isDir")
+                                isDir = f.getBoolean("isDir"),
+                                modTime = f.optString("modTime", "")
                             )
                         )
                     }
