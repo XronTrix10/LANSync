@@ -80,8 +80,8 @@ fun MainScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
-                                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = TextPrimary)) { append(req.second) }
-                                append(" (${req.first}) wants to connect.")
+                                withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = TextPrimary)) { append(req.deviceName) }
+                                append(" (${req.ip}) wants to connect.")
                             },
                             color = TextMuted, fontSize = 14.sp, textAlign = TextAlign.Center
                         )
