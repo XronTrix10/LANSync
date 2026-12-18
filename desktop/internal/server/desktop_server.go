@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"lansync/internal/auth"
 	"lansync/internal/clipboard"
 	"lansync/internal/config"
@@ -26,25 +24,44 @@ import (
 // ── CONTEXT-AWARE TRANSFER REGISTRY ──
 var (
 	transferMutex   sync.Mutex
-	activeTransfers = make(map[string][]context.CancelFunc)
+	nextTransferID  uint64
+	activeTransfers = make(map[string]map[uint64]context.CancelFunc)
 )
 
-func registerTransfer(ip string, cancel context.CancelFunc) {
+func registerTransfer(ip string, cancel context.CancelFunc) func() {
 	transferMutex.Lock()
-	activeTransfers[ip] = append(activeTransfers[ip], cancel)
+	nextTransferID++
+	id := nextTransferID
+	if activeTransfers[ip] == nil {
+		activeTransfers[ip] = make(map[uint64]context.CancelFunc)
+	}
+	activeTransfers[ip][id] = cancel
 	transferMutex.Unlock()
+
+	return func() {
+		transferMutex.Lock()
+		if m, exists := activeTransfers[ip]; exists {
+			delete(m, id)
+			if len(m) == 0 {
+				delete(activeTransfers, ip)
+			}
+		}
+		transferMutex.Unlock()
+	}
 }
 
-// Exported so app.go can call it locally
+// CancelTransfersForIP cancels all active inbound upload streams for a peer IP.
 func CancelTransfersForIP(ip string) {
 	transferMutex.Lock()
-	if cancels, exists := activeTransfers[ip]; exists {
-		for _, c := range cancels {
-			c()
-		}
+	m, exists := activeTransfers[ip]
+	if exists {
 		delete(activeTransfers, ip)
 	}
 	transferMutex.Unlock()
+
+	for _, c := range m {
+		c()
+	}
 }
 
 type ctxReader struct {
@@ -61,15 +78,26 @@ func (cr *ctxReader) Read(p []byte) (int, error) {
 	}
 }
 
-// ────────────────────────────────────────────────────────────
+// ServerCallbacks decouples the HTTP server from Wails (desktop) and gomobile (Android).
+type ServerCallbacks struct {
+	OnConnectionRequested  func(req models.ConnectionRequest)
+	OnConnectionLost       func(ip string)
+	OnAutoConnectRequested func(req models.AutoConnectPayload)
+	OnAutoConnectDisabled  func(req models.AutoConnectPayload)
+	OnCancelTransfers      func(ip string)
+}
 
 type DesktopServer struct {
 	ctx                context.Context
 	sessionManager     *auth.SessionManager
 	clipboardManager   *clipboard.ClipboardManager
+	callbacks          ServerCallbacks
+	getIdentity        func() models.DeviceIdentity
+	getSharedDir       func() string
 	pendingAutoConnect map[string]chan bool
 	pendingRequests    map[string]chan bool
 	SharedDir          string
+	allowEmptyMissing  bool
 	mu                 sync.Mutex
 }
 
@@ -94,7 +122,61 @@ func NewDesktopServer(sm *auth.SessionManager, cm *clipboard.ClipboardManager) *
 	}
 }
 
-func (s *DesktopServer) SetContext(ctx context.Context) { s.ctx = ctx }
+func (s *DesktopServer) SetContext(ctx context.Context)           { s.ctx = ctx }
+func (s *DesktopServer) SetCallbacks(cb ServerCallbacks)          { s.callbacks = cb }
+func (s *DesktopServer) SetIdentityProvider(fn func() models.DeviceIdentity) { s.getIdentity = fn }
+func (s *DesktopServer) SetSharedDirProvider(fn func() string)    { s.getSharedDir = fn }
+func (s *DesktopServer) SetAllowEmptyMissingDir(allow bool)       { s.allowEmptyMissing = allow }
+
+func (s *DesktopServer) getBaseDir() string {
+	if s.getSharedDir != nil {
+		return s.getSharedDir()
+	}
+	return s.SharedDir
+}
+
+func (s *DesktopServer) identity() models.DeviceIdentity {
+	if s.getIdentity != nil {
+		return s.getIdentity()
+	}
+	cfg := config.Load()
+	name := cfg.DeviceName
+	if name == "" {
+		name, _ = os.Hostname()
+	}
+	return models.DeviceIdentity{
+		DeviceID:   cfg.DeviceID,
+		DeviceName: name,
+		OS:         stdruntime.GOOS,
+		Type:       "desktop",
+		Port:       "34931",
+	}
+}
+
+func getClientIP(r *http.Request) string {
+	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		clientIP = r.RemoteAddr
+	}
+	clientIP = strings.TrimPrefix(clientIP, "::ffff:")
+	if clientIP == "::1" {
+		clientIP = "127.0.0.1"
+	}
+	return clientIP
+}
+
+func corsHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func (s *DesktopServer) Start(port string) {
 	mux := http.NewServeMux()
@@ -115,27 +197,12 @@ func (s *DesktopServer) Start(port string) {
 	mux.HandleFunc("/api/autoconnect/disable", s.authMiddleware(s.handleDisableAutoConnect))
 	mux.HandleFunc("/api/files/cancel", s.authMiddleware(s.handleCancel))
 
-	http.ListenAndServe(":"+port, mux)
+	http.ListenAndServe(":"+port, corsHandler(mux))
 }
 
 func (s *DesktopServer) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization")
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			clientIP = r.RemoteAddr
-		}
-		if clientIP == "::1" {
-			clientIP = "127.0.0.1"
-		}
-
+		clientIP := getClientIP(r)
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !s.sessionManager.ValidateInbound(clientIP, token) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
@@ -150,21 +217,18 @@ func (s *DesktopServer) resolvePath(reqPath string) (string, string, error) {
 		reqPath = "/"
 	}
 	cleanVirtual := filepath.Clean("/" + reqPath)
-	absPhysical := filepath.Join(s.SharedDir, cleanVirtual)
+	baseDir := filepath.Clean(s.getBaseDir())
+	absPhysical := filepath.Join(baseDir, cleanVirtual)
 
-	if !strings.HasPrefix(absPhysical, s.SharedDir) {
+	rel, err := filepath.Rel(baseDir, absPhysical)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", "", fmt.Errorf("path traversal denied")
 	}
 	return absPhysical, cleanVirtual, nil
 }
 
 func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
-	if r.Method == "OPTIONS" {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
 
 	var req models.ConnectionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -172,14 +236,7 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		clientIP = r.RemoteAddr
-	}
-	clientIP = strings.TrimPrefix(clientIP, "::ffff:")
-	if clientIP == "::1" {
-		clientIP = "127.0.0.1"
-	}
+	clientIP := getClientIP(r)
 	req.IP = clientIP
 
 	decisionChan := make(chan bool)
@@ -187,7 +244,9 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	s.pendingRequests[clientIP] = decisionChan
 	s.mu.Unlock()
 
-	runtime.EventsEmit(s.ctx, "connection_requested", req)
+	if s.callbacks.OnConnectionRequested != nil {
+		s.callbacks.OnConnectionRequested(req)
+	}
 
 	select {
 	case accepted := <-decisionChan:
@@ -207,21 +266,29 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 					resp, err := client.Do(pingReq)
 					if err != nil || resp.StatusCode != http.StatusOK {
+						if resp != nil {
+							resp.Body.Close()
+						}
 						s.sessionManager.RemoveSession(ip)
 						CancelTransfersForIP(ip)
-						runtime.EventsEmit(s.ctx, "connection_lost", ip)
+						if s.callbacks.OnCancelTransfers != nil {
+							s.callbacks.OnCancelTransfers(ip)
+						}
+						if s.callbacks.OnConnectionLost != nil {
+							s.callbacks.OnConnectionLost(ip)
+						}
 						break
 					}
 					resp.Body.Close()
 				}
 			}(clientIP, req.Port, req.TokenForB)
 
-			cfg := config.Load()
+			id := s.identity()
 			json.NewEncoder(w).Encode(models.ConnectionResponse{
 				Accepted:   true,
 				TokenForA:  tokenForA,
-				DeviceName: cfg.DeviceName,
-				DeviceID:   cfg.DeviceID,
+				DeviceName: id.DeviceName,
+				DeviceID:   id.DeviceID,
 			})
 		} else {
 			json.NewEncoder(w).Encode(models.ConnectionResponse{Accepted: false})
@@ -237,13 +304,12 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 func (s *DesktopServer) handleAutoConnectRequest(w http.ResponseWriter, r *http.Request) {
 	var req models.AutoConnectPayload
-	json.NewDecoder(r.Body).Decode(&req)
-
-	clientIP, _, _ := net.SplitHostPort(r.RemoteAddr)
-	clientIP = strings.TrimPrefix(clientIP, "::ffff:")
-	if clientIP == "::1" {
-		clientIP = "127.0.0.1"
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
 	}
+
+	clientIP := getClientIP(r)
 	req.IP = clientIP
 
 	decisionChan := make(chan bool)
@@ -251,8 +317,9 @@ func (s *DesktopServer) handleAutoConnectRequest(w http.ResponseWriter, r *http.
 	s.pendingAutoConnect[clientIP] = decisionChan
 	s.mu.Unlock()
 
-	// Tell the React UI to show the permission modal
-	runtime.EventsEmit(s.ctx, "autoconnect_requested", req)
+	if s.callbacks.OnAutoConnectRequested != nil {
+		s.callbacks.OnAutoConnectRequested(req)
+	}
 
 	select {
 	case accepted := <-decisionChan:
@@ -281,38 +348,35 @@ func (s *DesktopServer) ResolveAutoConnect(ip string, accept bool) {
 func (s *DesktopServer) handleDisableAutoConnect(w http.ResponseWriter, r *http.Request) {
 	var req models.AutoConnectPayload
 	json.NewDecoder(r.Body).Decode(&req)
-	// Tell the React UI to silently remove this device from auto-connect
-	runtime.EventsEmit(s.ctx, "autoconnect_disabled", req)
+	req.IP = getClientIP(r)
+
+	if s.callbacks.OnAutoConnectDisabled != nil {
+		s.callbacks.OnAutoConnectDisabled(req)
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
 func (s *DesktopServer) handleDisconnect(w http.ResponseWriter, r *http.Request) {
-	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		clientIP = r.RemoteAddr
-	}
-	clientIP = strings.TrimPrefix(clientIP, "::ffff:")
-	if clientIP == "::1" {
-		clientIP = "127.0.0.1"
-	}
+	clientIP := getClientIP(r)
 
 	CancelTransfersForIP(clientIP)
+	if s.callbacks.OnCancelTransfers != nil {
+		s.callbacks.OnCancelTransfers(clientIP)
+	}
 	s.sessionManager.RemoveSession(clientIP)
-	runtime.EventsEmit(s.ctx, "connection_lost", clientIP)
+	if s.callbacks.OnConnectionLost != nil {
+		s.callbacks.OnConnectionLost(clientIP)
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
 func (s *DesktopServer) handleCancel(w http.ResponseWriter, r *http.Request) {
-	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		clientIP = r.RemoteAddr
-	}
-	clientIP = strings.TrimPrefix(clientIP, "::ffff:")
-	if clientIP == "::1" {
-		clientIP = "127.0.0.1"
-	}
+	clientIP := getClientIP(r)
 
 	CancelTransfersForIP(clientIP)
+	if s.callbacks.OnCancelTransfers != nil {
+		s.callbacks.OnCancelTransfers(clientIP)
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -325,18 +389,8 @@ func (s *DesktopServer) ResolveConnection(ip string, accept bool) {
 }
 
 func (s *DesktopServer) handleIdentify(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Content-Type", "application/json")
-	hostname, _ := os.Hostname()
-	cfg := config.Load()
-
-	json.NewEncoder(w).Encode(models.DeviceIdentity{
-		DeviceID:   cfg.DeviceID,
-		DeviceName: hostname,
-		OS:         stdruntime.GOOS,
-		Type:       "desktop",
-		Port:       "34931",
-	})
+	json.NewEncoder(w).Encode(s.identity())
 }
 
 func (s *DesktopServer) handleListFiles(w http.ResponseWriter, r *http.Request) {
@@ -350,6 +404,18 @@ func (s *DesktopServer) handleListFiles(w http.ResponseWriter, r *http.Request) 
 
 	entries, err := os.ReadDir(absPhysical)
 	if err != nil {
+		if s.allowEmptyMissing {
+			parent := filepath.Dir(cleanVirtual)
+			if cleanVirtual == "/" {
+				parent = ""
+			}
+			json.NewEncoder(w).Encode(map[string]interface{}{
+				"path":   cleanVirtual,
+				"parent": parent,
+				"files":  []models.FileInfo{},
+			})
+			return
+		}
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -422,17 +488,11 @@ func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 
 	os.MkdirAll(absPhysical, 0755)
 
-	clientIP, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		clientIP = r.RemoteAddr
-	}
-	clientIP = strings.TrimPrefix(clientIP, "::ffff:")
-	if clientIP == "::1" {
-		clientIP = "127.0.0.1"
-	}
+	clientIP := getClientIP(r)
 
 	transferCtx, cancelTransfer := context.WithCancel(r.Context())
-	registerTransfer(clientIP, cancelTransfer)
+	unregister := registerTransfer(clientIP, cancelTransfer)
+	defer unregister()
 	defer cancelTransfer()
 
 	reader, err := r.MultipartReader()

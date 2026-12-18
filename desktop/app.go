@@ -42,6 +42,20 @@ func (a *App) startup(ctx context.Context) {
 	a.androidClient = client.NewAndroidClient(ctx, a.sessionManager)
 	a.desktopServer = server.NewDesktopServer(a.sessionManager, a.clipboardManager)
 	a.desktopServer.SetContext(ctx)
+	a.desktopServer.SetCallbacks(server.ServerCallbacks{
+		OnConnectionRequested: func(req models.ConnectionRequest) {
+			runtime.EventsEmit(a.ctx, "connection_requested", req)
+		},
+		OnConnectionLost: func(ip string) {
+			runtime.EventsEmit(a.ctx, "connection_lost", ip)
+		},
+		OnAutoConnectRequested: func(req models.AutoConnectPayload) {
+			runtime.EventsEmit(a.ctx, "autoconnect_requested", req)
+		},
+		OnAutoConnectDisabled: func(req models.AutoConnectPayload) {
+			runtime.EventsEmit(a.ctx, "autoconnect_disabled", req)
+		},
+	})
 
 	go a.desktopServer.Start("34931")
 
