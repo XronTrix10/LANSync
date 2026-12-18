@@ -232,7 +232,7 @@ func notifyChange() {
 	}
 
 	mu.RLock()
-	var list []DiscoveredDevice
+	list := make([]DiscoveredDevice, 0, len(devices))
 	for _, dev := range devices {
 		list = append(list, *dev)
 	}

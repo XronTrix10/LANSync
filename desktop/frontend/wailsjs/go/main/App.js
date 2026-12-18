@@ -54,6 +54,10 @@ export function GetLocalIPs() {
   return window['go']['main']['App']['GetLocalIPs']();
 }
 
+export function GetPendingRequests() {
+  return window['go']['main']['App']['GetPendingRequests']();
+}
+
 export function GetRemoteFiles(arg1, arg2, arg3) {
   return window['go']['main']['App']['GetRemoteFiles'](arg1, arg2, arg3);
 }

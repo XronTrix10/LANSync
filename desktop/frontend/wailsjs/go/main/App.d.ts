@@ -28,6 +28,8 @@ export function GetHostName():Promise<string>;
 
 export function GetLocalIPs():Promise<Array<string>>;
 
+export function GetPendingRequests():Promise<Array<models.ConnectionRequest>>;
+
 export function GetRemoteFiles(arg1:string,arg2:string,arg3:string):Promise<Record<string, any>>;
 
 export function GetSessionToken(arg1:string):Promise<string>;

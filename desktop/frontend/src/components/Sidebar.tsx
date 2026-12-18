@@ -262,16 +262,18 @@ export function Sidebar({
                     </div>
                   </div>
 
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDisconnect(device.ip);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded text-dull hover:text-red hover:bg-red/10 transition-all ml-0.5 shrink-0"
-                    title="Disconnect"
-                  >
-                    <X size={12} />
-                  </button>
+                  {!isAutoConnectEnabled && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDisconnect(device.ip);
+                      }}
+                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-dull hover:text-red hover:bg-red/10 transition-all ml-0.5 shrink-0"
+                      title="Disconnect"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
                 </button>
               );
             })}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CancelTransfers,
   DisableAutoConnect,
@@ -98,15 +98,34 @@ export default function App() {
 
   const loading = connectionLoading || fileLoading;
 
-  useAutoConnect(discoveredDevices, (device) => {
-    // ── Silently add the auto-connected device to the sidebar ──
-    setDevices((prev) => {
-      if (prev.some((d) => d.ip === device.ip)) return prev;
-      return [...prev, { ...device, port: "34931", type: "desktop" } as Device];
-    });
-    setActiveDeviceIP(device.ip);
-    showToast(`Auto-connected to ${device.deviceName}`, "success");
-  });
+  const handleAutoConnected = useCallback(
+    (device: DiscoveredDevice) => {
+      setDevices((prev) => {
+        if (
+          prev.some(
+            (d) =>
+              d.ip === device.ip ||
+              (device.deviceId && d.deviceId === device.deviceId),
+          )
+        ) {
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            ...device,
+            port: "34931",
+            type: device.os === "android" ? "mobile" : "desktop",
+          } as Device,
+        ];
+      });
+      setActiveDeviceIP(device.ip);
+      showToast(`Auto-connected to ${device.deviceName}`, "success");
+    },
+    [setDevices, setActiveDeviceIP, showToast],
+  );
+
+  useAutoConnect(discoveredDevices, devices, handleAutoConnected);
 
   const handleToggleAutoConnect = async (
     ip: string,
@@ -191,6 +210,14 @@ export default function App() {
       setDiscoveredDevices(devs || []);
     });
     EventsOn("connection_requested", onConnectionRequested);
+    // Replay any connection requests that arrived while the WebView was still initializing.
+    if (typeof goApp?.GetPendingRequests === "function") {
+      goApp.GetPendingRequests().then((pending: any[]) => {
+        if (Array.isArray(pending)) {
+          pending.forEach((req) => onConnectionRequested(req));
+        }
+      });
+    }
     EventsOn("autoconnect_requested", (req) => {
       setIncomingAutoConnectReq(req);
     });
@@ -228,7 +255,13 @@ export default function App() {
     });
     EventsOn("menu:disconnect", () => {
       if (activeDeviceIPRef.current) {
-        Disconnect(activeDeviceIPRef.current);
+        const ip = activeDeviceIPRef.current;
+        const dev = loadRecentDevices().find((d) => d.ip === ip);
+        if (dev?.autoConnect) {
+          showToast("Disable Auto-Connect first to disconnect", "error");
+          return;
+        }
+        Disconnect(ip);
       }
     });
     EventsOn("menu:reload_files", () => {
@@ -328,7 +361,14 @@ export default function App() {
           newDeviceIP={newDeviceIP}
           loading={connectionLoading}
           onSetActiveDevice={setActiveDeviceIP}
-          onDisconnect={(ip) => Disconnect(ip)}
+          onDisconnect={(ip) => {
+            const dev = recentDevices.find((d) => d.ip === ip);
+            if (dev?.autoConnect) {
+              showToast("Disable Auto-Connect first to disconnect", "error");
+              return;
+            }
+            Disconnect(ip);
+          }}
           onToggleAutoConnect={handleToggleAutoConnect}
           onNewDeviceIPChange={setNewDeviceIP}
           onConnect={connectToDevice}

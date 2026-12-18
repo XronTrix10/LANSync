@@ -29,6 +29,13 @@ data class DiscoveredDevice(
     val deviceId: String = ""
 )
 
+data class IncomingConnectionRequest(
+    val ip: String,
+    val deviceName: String,
+    val os: String,
+    val deviceId: String = ""
+)
+
 data class ActiveTransfer(
     val id: String,
     val filename: String,
@@ -51,7 +58,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     val activeDeviceIP = mutableStateOf<String?>(null)
     val isConnecting = mutableStateOf(false)
     val activeDeviceOS = mutableStateOf("windows")
-    val incomingRequest = mutableStateOf<Triple<String, String, String>?>(null)
+    val incomingRequest = mutableStateOf<IncomingConnectionRequest?>(null)
     val incomingAutoConnectRequest = mutableStateOf<Triple<String, String, String>?>(null)
 
     val recentDevicesState = mutableStateOf<List<RecentDevice>>(emptyList())
@@ -68,8 +75,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     private lateinit var prefsManager: PreferencesManager
     private lateinit var transferManager: FileTransferManager
 
-    // ── THE IN-MEMORY SESSION LOCK ──
-    private val autoHandledSessionIds = mutableSetOf<String>()
+    // Tracks in-flight auto-connect requests so we don't fire duplicate simultaneous calls.
+    private val autoConnectInFlight = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     var onToggleForegroundService: ((Boolean) -> Unit)? = null
     var onTransferWakeLockChanged: ((Boolean) -> Unit)? = null
@@ -186,7 +193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                     runOnUiThread { Toast.makeText(context, "Sending request...", Toast.LENGTH_SHORT).show() }
                     Bridge.requestAutoConnect(ip)
                     runOnUiThread {
-                        prefsManager.updateAutoConnect(deviceId, true)
+                        prefsManager.updateAutoConnect(deviceId, true, fallbackIp = ip)
                         recentDevicesState.value = prefsManager.getRecentDevices()
                         Toast.makeText(context, "Auto-Connect Enabled!", Toast.LENGTH_SHORT).show()
                     }
@@ -194,7 +201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                     runOnUiThread { Toast.makeText(context, "Disabling...", Toast.LENGTH_SHORT).show() }
                     Bridge.disableAutoConnect(ip)
                     runOnUiThread {
-                        prefsManager.updateAutoConnect(deviceId, false)
+                        prefsManager.updateAutoConnect(deviceId, false, fallbackIp = ip)
                         recentDevicesState.value = prefsManager.getRecentDevices()
                         Toast.makeText(context, "Auto-Connect Disabled", Toast.LENGTH_SHORT).show()
                     }
@@ -210,7 +217,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         Thread { Bridge.resolveAutoConnect(req.first, accept) }.start()
 
         if (accept) {
-            prefsManager.updateAutoConnect(req.third, true)
+            prefsManager.updateAutoConnect(req.third, true, fallbackIp = req.first, fallbackName = req.second)
             recentDevicesState.value = prefsManager.getRecentDevices()
             Toast.makeText(context, "Auto-Connect enabled for ${req.second}", Toast.LENGTH_SHORT).show()
         }
@@ -232,8 +239,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
             return
         }
 
-        isConnecting.value = true
-        Toast.makeText(context, "Asking to connect...", Toast.LENGTH_SHORT).show()
+        runOnUiThread {
+            isConnecting.value = true
+            Toast.makeText(context, "Asking to connect...", Toast.LENGTH_SHORT).show()
+        }
 
         Thread {
             try {
@@ -276,7 +285,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     fun disconnectFromDevice(ip: String) {
-        val deviceName = recentDevicesState.value.find { it.ip == ip }?.name ?: "Device"
+        val recent = recentDevicesState.value.find { it.ip == ip }
+        if (recent?.autoConnect == true) {
+            runOnUiThread {
+                Toast.makeText(context, "Disable Auto-Connect first to disconnect", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val deviceName = recent?.name ?: "Device"
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
         activeDeviceIP.value = null
         refreshDirectShareShortcuts()
@@ -311,33 +327,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
         val savedDevice = prefsManager.getRecentDevices().find { it.ip == ip || it.name == deviceName }
 
-        // ── INBOUND SESSION CHECK ──
+        // ── INBOUND AUTO-CONNECT CHECK ──
         if (savedDevice != null && savedDevice.autoConnect) {
-            if (!autoHandledSessionIds.contains(savedDevice.deviceId)) {
-                autoHandledSessionIds.add(savedDevice.deviceId) // Lock it
-                runOnUiThread {
-                    Bridge.resolveConnection(ip, true)
-                    activeDeviceIP.value = ip
-                    activeDeviceOS.value = savedDevice.os
-                    prefsManager.saveRecentDevice(ip, deviceName, savedDevice.os, savedDevice.deviceId, true)
-                    recentDevicesState.value = prefsManager.getRecentDevices()
-                    onToggleForegroundService?.invoke(true)
-                    Toast.makeText(context, "Auto-connected to $deviceName", Toast.LENGTH_SHORT).show()
-                }
-                return
+            runOnUiThread {
+                Bridge.resolveConnection(ip, true)
+                activeDeviceIP.value = ip
+                activeDeviceOS.value = savedDevice.os
+                prefsManager.saveRecentDevice(ip, deviceName, savedDevice.os, savedDevice.deviceId, true)
+                recentDevicesState.value = prefsManager.getRecentDevices()
+                refreshDirectShareShortcuts()
+                onToggleForegroundService?.invoke(true)
+                NotificationHelper.showDeviceConnected(context, deviceName)
+                Toast.makeText(context, "Auto-connected to $deviceName", Toast.LENGTH_SHORT).show()
             }
+            return
         }
 
         // ── FALLBACK TO MANUAL PROMPT ──
         Thread {
             val identity = fetchDeviceIdentity(ip)
             val os = identity?.second ?: "windows"
-            runOnUiThread { incomingRequest.value = Triple(ip, deviceName, os) }
+            val deviceId = identity?.third ?: savedDevice?.deviceId ?: ""
+            runOnUiThread { incomingRequest.value = IncomingConnectionRequest(ip, deviceName, os, deviceId) }
         }.start()
     }
 
     override fun onDevicesDiscovered(jsonString: String?) {
-        if (jsonString == null) return
+        if (jsonString.isNullOrBlank() || jsonString == "null") {
+            runOnUiThread { discoveredDevices.value = emptyList() }
+            return
+        }
         Thread {
             try {
                 val jsonArray = JSONArray(jsonString)
@@ -367,13 +386,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                     val recentList = prefsManager.getRecentDevices()
 
                     filteredDevs.forEach { availableDevice ->
-                        val savedDevice = recentList.find { it.deviceId == availableDevice.deviceId }
+                        val savedDevice = recentList.find {
+                            (availableDevice.deviceId.isNotEmpty() && it.deviceId == availableDevice.deviceId) ||
+                                it.ip == availableDevice.ip
+                        }
                         if (savedDevice != null && savedDevice.autoConnect) {
                             if (myId > availableDevice.deviceId) {
-                                // ── OUTBOUND SESSION CHECK ──
-                                if (!autoHandledSessionIds.contains(availableDevice.deviceId)) {
-                                    autoHandledSessionIds.add(availableDevice.deviceId) // Lock it
-                                    connectToDevice(availableDevice.ip) { }
+                                val lockKey = availableDevice.deviceId.ifEmpty { availableDevice.ip }
+                                if (autoConnectInFlight.add(lockKey)) {
+                                    runOnUiThread {
+                                        connectToDevice(availableDevice.ip) {
+                                            autoConnectInFlight.remove(lockKey)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -389,9 +414,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     override fun onAutoConnectDisabled(ip: String?, deviceName: String?, deviceId: String?) {
-        if (deviceId == null) return
+        if (deviceId == null && ip == null) return
         runOnUiThread {
-            prefsManager.updateAutoConnect(deviceId, false)
+            prefsManager.updateAutoConnect(deviceId ?: "", false, fallbackIp = ip ?: "")
             recentDevicesState.value = prefsManager.getRecentDevices()
             Toast.makeText(context, "Auto-Connect disabled by $deviceName", Toast.LENGTH_SHORT).show()
         }
@@ -399,20 +424,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
     fun acceptIncomingConnection() {
         val req = incomingRequest.value ?: return
-        Bridge.resolveConnection(req.first, true)
-        activeDeviceIP.value = req.first
-        prefsManager.saveRecentDevice(req.first, req.second, req.third)
+        Bridge.resolveConnection(req.ip, true)
+        activeDeviceIP.value = req.ip
+        activeDeviceOS.value = req.os
+        prefsManager.saveRecentDevice(req.ip, req.deviceName, req.os, req.deviceId)
         recentDevicesState.value = prefsManager.getRecentDevices()
         refreshDirectShareShortcuts()
         onToggleForegroundService?.invoke(true)
         incomingRequest.value = null
-        NotificationHelper.showDeviceConnected(context, req.second)
-        Toast.makeText(context, "Connected to ${req.second}", Toast.LENGTH_SHORT).show()
+        NotificationHelper.showDeviceConnected(context, req.deviceName)
+        Toast.makeText(context, "Connected to ${req.deviceName}", Toast.LENGTH_SHORT).show()
     }
 
     fun rejectIncomingConnection() {
         val req = incomingRequest.value ?: return
-        Bridge.resolveConnection(req.first, false)
+        Bridge.resolveConnection(req.ip, false)
         incomingRequest.value = null
     }
 
