@@ -1,13 +1,20 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	stdruntime "runtime"
 	"sort"
@@ -292,6 +299,7 @@ func (s *DesktopServer) Start(port string) {
 
 	mux.HandleFunc("/api/files/list", s.authMiddleware(s.handleListFiles))
 	mux.HandleFunc("/api/files/download", s.authMiddleware(s.handleDownload))
+	mux.HandleFunc("/api/files/thumbnail", s.authMiddleware(s.handleThumbnail))
 	mux.HandleFunc("/api/files/upload", s.authMiddleware(s.handleUpload))
 	mux.HandleFunc("/api/files/mkdir", s.authMiddleware(s.handleMkdir))
 	mux.HandleFunc("/api/clipboard/share", s.authMiddleware(s.handleClipboardShare))
@@ -307,6 +315,10 @@ func (s *DesktopServer) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		clientIP := getClientIP(r)
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" && r.Method == http.MethodGet &&
+			(r.URL.Path == "/api/files/thumbnail" || r.URL.Path == "/api/files/download") {
+			token = r.URL.Query().Get("token")
+		}
 		if !s.sessionManager.ValidateInbound(clientIP, token) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -604,6 +616,205 @@ func (s *DesktopServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.ServeContent(w, r, filename, info.ModTime(), f)
+}
+
+var (
+	thumbCacheMu sync.RWMutex
+	thumbCache   = make(map[string][]byte)
+	thumbKeys    []string
+)
+
+const (
+	maxThumbCacheEntries = 200
+	thumbMaxDim          = 480
+	thumbJPEGQuality     = 90
+)
+
+func getCachedThumb(key string) ([]byte, bool) {
+	thumbCacheMu.RLock()
+	data, ok := thumbCache[key]
+	thumbCacheMu.RUnlock()
+	return data, ok
+}
+
+func putCachedThumb(key string, data []byte) {
+	if len(data) == 0 || len(data) > 512*1024 {
+		return
+	}
+	thumbCacheMu.Lock()
+	defer thumbCacheMu.Unlock()
+	if _, exists := thumbCache[key]; !exists {
+		if len(thumbKeys) >= maxThumbCacheEntries {
+			oldest := thumbKeys[0]
+			thumbKeys = thumbKeys[1:]
+			delete(thumbCache, oldest)
+		}
+		thumbKeys = append(thumbKeys, key)
+	}
+	thumbCache[key] = data
+}
+
+// resizeImage downscales using fast area-averaging so thumbnails stay crisp
+// on HiDPI/Retina displays without adding external dependencies.
+func resizeImage(src image.Image, maxDim int) image.Image {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= maxDim && h <= maxDim {
+		return src
+	}
+	var nw, nh int
+	if w >= h {
+		nw = maxDim
+		nh = (h * maxDim) / w
+	} else {
+		nh = maxDim
+		nw = (w * maxDim) / h
+	}
+	if nw < 1 {
+		nw = 1
+	}
+	if nh < 1 {
+		nh = 1
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	for y := 0; y < nh; y++ {
+		y0 := b.Min.Y + (y*h)/nh
+		y1 := b.Min.Y + ((y+1)*h)/nh
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
+		// Cap sample steps per axis for speed on huge 12MP+ photos
+		stepY := 1
+		if y1-y0 > 3 {
+			stepY = (y1 - y0) / 3
+		}
+		for x := 0; x < nw; x++ {
+			x0 := b.Min.X + (x*w)/nw
+			x1 := b.Min.X + ((x+1)*w)/nw
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			stepX := 1
+			if x1-x0 > 3 {
+				stepX = (x1 - x0) / 3
+			}
+			var rSum, gSum, bSum, count uint32
+			for sy := y0; sy < y1; sy += stepY {
+				for sx := x0; sx < x1; sx += stepX {
+					r, g, bl, _ := src.At(sx, sy).RGBA()
+					rSum += r
+					gSum += g
+					bSum += bl
+					count++
+				}
+			}
+			dst.SetRGBA(x, y, color.RGBA{
+				R: uint8((rSum / count) >> 8),
+				G: uint8((gSum / count) >> 8),
+				B: uint8((bSum / count) >> 8),
+				A: 255,
+			})
+		}
+	}
+	return dst
+}
+
+func (s *DesktopServer) handleThumbnail(w http.ResponseWriter, r *http.Request) {
+	absPhysical, _, err := s.resolvePath(r.URL.Query().Get("path"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	info, err := os.Stat(absPhysical)
+	if err != nil || info.IsDir() {
+		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+
+	cacheKey := fmt.Sprintf("%s|%d|%d", absPhysical, info.ModTime().UnixNano(), info.Size())
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+
+	if cached, ok := getCachedThumb(cacheKey); ok {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(cached)
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(absPhysical))
+
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".gif":
+		f, err := os.Open(absPhysical)
+		if err != nil {
+			http.Error(w, "Cannot read file", http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+
+		img, _, err := image.Decode(f)
+		if err != nil {
+			// Fallback to serving raw file if decode fails (e.g. unusual encoding).
+			_, _ = f.Seek(0, io.SeekStart)
+			http.ServeContent(w, r, filepath.Base(absPhysical), info.ModTime(), f)
+			return
+		}
+
+		thumb := resizeImage(img, thumbMaxDim)
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, thumb, &jpeg.Options{Quality: thumbJPEGQuality}); err != nil {
+			http.Error(w, "Failed to encode thumbnail", http.StatusInternalServerError)
+			return
+		}
+		data := buf.Bytes()
+		putCachedThumb(cacheKey, data)
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(data)
+		return
+
+	case ".webp", ".svg", ".bmp", ".ico":
+		f, err := os.Open(absPhysical)
+		if err != nil {
+			http.Error(w, "Cannot read file", http.StatusInternalServerError)
+			return
+		}
+		defer f.Close()
+		http.ServeContent(w, r, filepath.Base(absPhysical), info.ModTime(), f)
+		return
+
+	case ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi":
+		ffmpeg, err := exec.LookPath("ffmpeg")
+		if err != nil {
+			http.Error(w, "No video thumbnail generator", http.StatusNotFound)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(
+			ctx, ffmpeg,
+			"-ss", "0.5",
+			"-i", absPhysical,
+			"-vframes", "1",
+			"-vf", "scale=480:-1",
+			"-q:v", "3",
+			"-f", "image2pipe",
+			"-vcodec", "mjpeg",
+			"pipe:1",
+		)
+		out, err := cmd.Output()
+		if err != nil || len(out) == 0 {
+			http.Error(w, "Thumbnail failed", http.StatusNotFound)
+			return
+		}
+		putCachedThumb(cacheKey, out)
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(out)
+		return
+
+	default:
+		http.Error(w, "Unsupported media type", http.StatusUnsupportedMediaType)
+		return
+	}
 }
 
 func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {

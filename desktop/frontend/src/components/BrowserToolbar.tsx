@@ -5,6 +5,8 @@ import {
   Clock,
   FolderPlus,
   FolderUp,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   RefreshCw,
@@ -32,6 +34,8 @@ interface Props {
   setIsSearchActive: (active: boolean) => void;
   sortBy: "name" | "recent";
   onToggleSort: () => void;
+  viewMode: "list" | "grid";
+  onToggleViewMode: () => void;
 }
 
 export function BrowserToolbar({
@@ -52,6 +56,8 @@ export function BrowserToolbar({
   setIsSearchActive,
   sortBy,
   onToggleSort,
+  viewMode,
+  onToggleViewMode,
 }: Props) {
   const [showAddMenu, setShowAddMenu] = useState(false);
 
@@ -185,6 +191,17 @@ export function BrowserToolbar({
       {/* ── Actions ── */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
+          onClick={onToggleViewMode}
+          disabled={disabled}
+          title={viewMode === "list" ? "Switch to Grid view" : "Switch to List view"}
+          className={`p-1.5 rounded-lg border transition-all disabled:opacity-30 ${viewMode === "grid"
+            ? "text-accent bg-accent/10 border-accent/30 hover:bg-accent/15"
+            : "text-dull border-transparent hover:text-text hover:bg-panel hover:border-border"
+            }`}
+        >
+          {viewMode === "list" ? <LayoutGrid size={14} /> : <List size={14} />}
+        </button>
+        <button
           onClick={onToggleSort}
           disabled={disabled}
           title={
@@ -192,22 +209,15 @@ export function BrowserToolbar({
               ? "Sorted by Recent (click for A-Z)"
               : "Sorted A-Z (click for Recent)"
           }
-          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-all disabled:opacity-30 ${
-            sortBy === "recent"
-              ? "text-accent bg-accent/10 border-accent/30 hover:bg-accent/15"
-              : "text-dull border-transparent hover:text-text hover:bg-panel hover:border-border"
-          }`}
+          className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-all disabled:opacity-30 ${sortBy === "recent"
+            ? "text-accent bg-accent/10 border-accent/30 hover:bg-accent/15"
+            : "text-dull border-transparent hover:text-text hover:bg-panel hover:border-border"
+            }`}
         >
           {sortBy === "recent" ? (
-            <>
-              <Clock size={13} />
-              <span>Recent</span>
-            </>
+            <Clock size={13} />
           ) : (
-            <>
-              <ArrowDownAZ size={14} />
-              <span>A-Z</span>
-            </>
+            <ArrowDownAZ size={14} />
           )}
         </button>
         <button

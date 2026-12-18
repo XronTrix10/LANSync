@@ -1,13 +1,20 @@
 package com.xrontrix.lansync.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -15,14 +22,24 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.border
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import bridge.Bridge
 import com.xrontrix.lansync.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.log10
 import kotlin.math.pow
@@ -78,6 +95,7 @@ fun BrowseScreen(
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var sortByRecent by remember { mutableStateOf(false) }
+    var isGridView by remember { mutableStateOf(false) }
 
     // ── HOISTED MENU STATE ──
     var showAddMenu by remember { mutableStateOf(false) }
@@ -299,21 +317,37 @@ fun BrowseScreen(
                         )
 
                         Surface(
-                            onClick = { sortByRecent = !sortByRecent },
+                            color = if (isGridView) Accent.copy(alpha = 0.15f) else Surface,
+                            contentColor = if (isGridView) Accent else TextMuted,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (isGridView) Accent.copy(alpha = 0.35f) else Panel),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            IconButton(onClick = { isGridView = !isGridView }) {
+                                Icon(
+                                    painter = painterResource(if (isGridView) R.drawable.view_list else R.drawable.grid_view),
+                                    contentDescription = if (isGridView) "Switch to List view" else "Switch to Grid view",
+                                    tint = if (isGridView) Accent else TextMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Surface(
                             color = if (sortByRecent) Accent.copy(alpha = 0.15f) else Surface,
                             contentColor = if (sortByRecent) Accent else TextMuted,
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (sortByRecent) Accent.copy(alpha = 0.35f) else Panel),
-                            modifier = Modifier.height(36.dp)
+                            modifier = Modifier.size(36.dp)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp)
-                            ) {
-                                Text(
-                                    text = if (sortByRecent) "Recent" else "A-Z",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                            IconButton(onClick = { sortByRecent = !sortByRecent }) {
+                                Icon(
+                                    painter = painterResource(if (sortByRecent) R.drawable.schedule else R.drawable.sort_by_alpha),
+                                    contentDescription = if (sortByRecent) "Sorted by Recent" else "Sorted A-Z",
+                                    tint = if (sortByRecent) Accent else TextMuted,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -422,6 +456,27 @@ fun BrowseScreen(
                                 Text("No files yet, upload some", color = TextMuted, fontSize = 13.sp)
                             }
                         }
+                    }
+                }
+            } else if (isGridView) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 112.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(displayFiles) { file ->
+                        val isSelected = selectedFiles.contains(file)
+                        FileGridItem(
+                            ip = activeDeviceIP,
+                            file = file,
+                            isSelected = isSelected,
+                            onClick = {
+                                if (file.isDir) onNavigate(file.path)
+                                else selectedFiles = if (isSelected) selectedFiles - file else selectedFiles + file
+                            }
+                        )
                     }
                 }
             } else {
@@ -625,6 +680,135 @@ fun DeviceIcon(os: String, tint: Color, modifier: Modifier = Modifier) {
         else -> painterResource(R.drawable.devices)
     }
     Icon(icon, contentDescription = "Device", tint = tint, modifier = modifier)
+}
+
+private object ThumbnailMemoryCache {
+    private val cache = LruCache<String, Bitmap>(64)
+
+    fun get(key: String): Bitmap? = cache.get(key)
+    fun put(key: String, bitmap: Bitmap) {
+        cache.put(key, bitmap)
+    }
+}
+
+private suspend fun fetchThumbnailBitmap(ip: String, filePath: String): Bitmap? {
+    val cacheKey = "$ip|$filePath"
+    ThumbnailMemoryCache.get(cacheKey)?.let { return it }
+
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val token = Bridge.getSessionToken(ip)
+            if (token.isEmpty()) return@runCatching null
+            val encodedPath = URLEncoder.encode(filePath, "UTF-8").replace("+", "%20")
+            val encodedToken = URLEncoder.encode(token, "UTF-8")
+            val url = URL("http://$ip:34931/api/files/thumbnail?path=$encodedPath&token=$encodedToken")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 3000
+            conn.readTimeout = 5000
+            if (conn.responseCode != 200) {
+                conn.disconnect()
+                return@runCatching null
+            }
+            val bitmap = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+            conn.disconnect()
+            if (bitmap != null) ThumbnailMemoryCache.put(cacheKey, bitmap)
+            bitmap
+        }.getOrNull()
+    }
+}
+
+@Composable
+fun FileGridItem(ip: String, file: FileInfo, isSelected: Boolean, onClick: () -> Unit) {
+    val ext = getFileExtension(file.name)
+    val isPreviewable = !file.isDir && (ext in FileTypes.image || ext in FileTypes.video)
+    val isVideo = !file.isDir && ext in FileTypes.video
+
+    var thumbnail by remember(ip, file.path) {
+        mutableStateOf(if (isPreviewable) ThumbnailMemoryCache.get("$ip|${file.path}") else null)
+    }
+
+    LaunchedEffect(ip, file.path, isPreviewable) {
+        if (isPreviewable && thumbnail == null) {
+            thumbnail = fetchThumbnailBitmap(ip, file.path)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isSelected) Accent.copy(alpha = 0.14f) else Surface,
+        border = BorderStroke(1.dp, if (isSelected) Accent else Panel),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .background(BgBase.copy(alpha = 0.6f))
+                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = thumbnail
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = file.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (isVideo) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.25f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.movie),
+                                contentDescription = "Video",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                } else {
+                    DynamicFileIcon(name = file.name, isDir = file.isDir, modifier = Modifier.size(36.dp))
+                }
+
+                if (isSelected) {
+                    Icon(
+                        painter = painterResource(R.drawable.filled_check_circle),
+                        contentDescription = "Selected",
+                        tint = Accent,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(20.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Text(
+                    text = file.name,
+                    color = if (isSelected) Accent else if (file.isDir) TextPrimary else TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = if (file.isDir || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (file.isDir) "Folder" else formatSize(file.size),
+                    color = TextMuted.copy(alpha = 0.7f),
+                    fontSize = 10.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                )
+            }
+        }
+    }
 }
 
 @Composable

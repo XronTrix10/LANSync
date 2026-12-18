@@ -1,7 +1,9 @@
 import { CloudUpload, Layers, Loader2, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { GetSessionToken } from "../../wailsjs/go/main/App";
 import type { FileInfo } from "../types";
 import { BrowserToolbar } from "./BrowserToolbar";
+import { FileGridCard } from "./FileGridCard";
 import { CreateFolderModal } from "./modals/CreateFolderModal";
 import { FileRow } from "./FileRow";
 
@@ -48,6 +50,18 @@ export function FileBrowser({
   const [searchQuery, setSearchQuery] = useState("");
   const [isSearchActive, setIsSearchActive] = useState(false);
   const [sortBy, setSortBy] = useState<"name" | "recent">("name");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [sessionToken, setSessionToken] = useState("");
+
+  useEffect(() => {
+    if (!activeDeviceIP) {
+      setSessionToken("");
+      return;
+    }
+    GetSessionToken(activeDeviceIP)
+      .then((t) => setSessionToken(t || ""))
+      .catch(() => setSessionToken(""));
+  }, [activeDeviceIP, currentPath]);
 
   const dragCounter = useRef(0);
   const disabled = loading || uploading;
@@ -239,19 +253,25 @@ export function FileBrowser({
         onToggleSort={() =>
           setSortBy((prev) => (prev === "name" ? "recent" : "name"))
         }
+        viewMode={viewMode}
+        onToggleViewMode={() =>
+          setViewMode((prev) => (prev === "list" ? "grid" : "list"))
+        }
       />
 
-      {/* ── Header Row ── */}
-      <div className="grid grid-cols-[1fr_80px_60px] px-5 py-2 border-b border-border bg-surface/40 shrink-0">
-        {["Name", "Size", ""].map((col, i) => (
-          <span
-            key={i}
-            className="text-[9px] font-bold tracking-[0.12em] uppercase text-dull"
-          >
-            {col}
-          </span>
-        ))}
-      </div>
+      {/* ── Header Row (List View only) ── */}
+      {viewMode === "list" && (
+        <div className="grid grid-cols-[1fr_80px_60px] px-5 py-2 border-b border-border bg-surface/40 shrink-0">
+          {["Name", "Size", ""].map((col, i) => (
+            <span
+              key={i}
+              className="text-[9px] font-bold tracking-[0.12em] uppercase text-dull"
+            >
+              {col}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* ── File List Area ── */}
       <div className="flex-1 overflow-y-auto scrollbar-thin relative pb-2">
@@ -288,15 +308,31 @@ export function FileBrowser({
             </div>
           )}
 
-        {displayFiles.map((file, idx) => (
-          <FileRow
-            key={`${file.path}-${idx}`}
-            file={file}
-            onNavigate={onNavigate}
-            onDownload={onDownload}
-            disabled={disabled}
-          />
-        ))}
+        {viewMode === "grid" && displayFiles.length > 0 ? (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(136px,1fr))] gap-3 p-4">
+            {displayFiles.map((file, idx) => (
+              <FileGridCard
+                key={`${file.path}-${idx}`}
+                file={file}
+                ip={activeDeviceIP}
+                token={sessionToken}
+                onNavigate={onNavigate}
+                onDownload={onDownload}
+                disabled={disabled}
+              />
+            ))}
+          </div>
+        ) : (
+          displayFiles.map((file, idx) => (
+            <FileRow
+              key={`${file.path}-${idx}`}
+              file={file}
+              onNavigate={onNavigate}
+              onDownload={onDownload}
+              disabled={disabled}
+            />
+          ))
+        )}
       </div>
     </div>
   );
