@@ -20,30 +20,47 @@ import (
 	"lansync/internal/models"
 	"lansync/internal/power"
 	"lansync/internal/sys"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 var (
 	clientTransferMutex   sync.Mutex
-	activeClientTransfers = make(map[string][]context.CancelFunc)
+	nextClientTransferID  uint64
+	activeClientTransfers = make(map[string]map[uint64]context.CancelFunc)
 )
 
-func registerClientTransfer(ip string, cancel context.CancelFunc) {
+func registerClientTransfer(ip string, cancel context.CancelFunc) func() {
 	clientTransferMutex.Lock()
-	activeClientTransfers[ip] = append(activeClientTransfers[ip], cancel)
+	nextClientTransferID++
+	id := nextClientTransferID
+	if activeClientTransfers[ip] == nil {
+		activeClientTransfers[ip] = make(map[uint64]context.CancelFunc)
+	}
+	activeClientTransfers[ip][id] = cancel
 	clientTransferMutex.Unlock()
+
+	return func() {
+		clientTransferMutex.Lock()
+		if m, exists := activeClientTransfers[ip]; exists {
+			delete(m, id)
+			if len(m) == 0 {
+				delete(activeClientTransfers, ip)
+			}
+		}
+		clientTransferMutex.Unlock()
+	}
 }
 
 func CancelClientTransfersForIP(ip string) {
 	clientTransferMutex.Lock()
-	if cancels, exists := activeClientTransfers[ip]; exists {
-		for _, c := range cancels {
-			c()
-		}
+	m, exists := activeClientTransfers[ip]
+	if exists {
 		delete(activeClientTransfers, ip)
 	}
 	clientTransferMutex.Unlock()
+
+	for _, c := range m {
+		c()
+	}
 }
 
 type ctxReader struct {
@@ -64,6 +81,7 @@ type AndroidClient struct {
 	ctx              context.Context
 	sessionManager   *auth.SessionManager
 	powerManager     *power.Manager
+	onEvent          func(name string, data ...interface{})
 	OnConnectionDrop func(ip string)
 }
 
@@ -73,6 +91,16 @@ func NewAndroidClient(ctx context.Context, sm *auth.SessionManager) *AndroidClie
 
 func (c *AndroidClient) SetPowerManager(pm *power.Manager) {
 	c.powerManager = pm
+}
+
+func (c *AndroidClient) SetEventEmitter(fn func(name string, data ...interface{})) {
+	c.onEvent = fn
+}
+
+func (c *AndroidClient) emit(name string, data ...interface{}) {
+	if c.onEvent != nil {
+		c.onEvent(name, data...)
+	}
 }
 
 func (c *AndroidClient) SetDropCallback(cb func(string)) {
@@ -226,7 +254,7 @@ func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string, i
 			if c.OnConnectionDrop != nil {
 				c.OnConnectionDrop(targetIP) // Mobile callback
 			} else {
-				runtime.EventsEmit(c.ctx, "connection_lost", targetIP) // Desktop fallback
+				c.emit("connection_lost", targetIP) // Desktop fallback
 			}
 			return
 		}
@@ -269,7 +297,8 @@ func (c *AndroidClient) StreamFileFromAndroid(ip string, port string, path strin
 	baseURL.RawQuery = params.Encode()
 
 	transferCtx, cancelTransfer := context.WithCancel(c.ctx)
-	registerClientTransfer(ip, cancelTransfer)
+	unregister := registerClientTransfer(ip, cancelTransfer)
+	defer unregister()
 	defer cancelTransfer()
 
 	if c.powerManager != nil {
@@ -296,8 +325,8 @@ func (c *AndroidClient) StreamFileFromAndroid(ip string, port string, path strin
 		return err
 	}
 
-	tracker := NewProgressTracker(c.ctx, resp.Body, filepath.Base(destPath), resp.ContentLength, "dl")
-	defer runtime.EventsEmit(c.ctx, "transfer_complete", tracker.GetID())
+	tracker := NewProgressTracker(c.onEvent, resp.Body, filepath.Base(destPath), resp.ContentLength, "dl")
+	defer c.emit("transfer_complete", tracker.GetID())
 
 	_, copyErr := io.Copy(f, &ctxReader{r: tracker, ctx: transferCtx})
 	f.Close()
@@ -352,16 +381,23 @@ func (c *AndroidClient) PushToAndroid(ip, port, targetDir string, filePaths []st
 }
 
 func (c *AndroidClient) PushFolderToAndroid(ip, port, targetDir, localFolder string) error {
-	baseTarget := targetDir + "/" + filepath.Base(localFolder)
+	cleanTarget := strings.TrimSuffix(targetDir, "/")
+	baseTarget := cleanTarget + "/" + filepath.Base(localFolder)
 	return filepath.Walk(localFolder, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
 			return nil
 		}
-		relPath, _ := filepath.Rel(localFolder, path)
-		fileTargetDir := baseTarget + "/" + filepath.ToSlash(filepath.Dir(relPath))
-		fileTargetDir = strings.TrimSuffix(fileTargetDir, "/")
-		if fileTargetDir == baseTarget+"/." {
-			fileTargetDir = baseTarget
+		relPath, err := filepath.Rel(localFolder, path)
+		if err != nil {
+			return err
+		}
+		relDir := filepath.ToSlash(filepath.Dir(relPath))
+		fileTargetDir := baseTarget
+		if relDir != "." {
+			fileTargetDir = baseTarget + "/" + relDir
 		}
 		return c.uploadSingleFile(ip, port, fileTargetDir, path)
 	})
@@ -382,7 +418,8 @@ func (c *AndroidClient) uploadSingleFile(ip, port, targetDir, filePath string) e
 	baseURL.RawQuery = params.Encode()
 
 	transferCtx, cancelTransfer := context.WithCancel(c.ctx)
-	registerClientTransfer(ip, cancelTransfer)
+	unregister := registerClientTransfer(ip, cancelTransfer)
+	defer unregister()
 	defer cancelTransfer()
 
 	if c.powerManager != nil {
@@ -392,12 +429,12 @@ func (c *AndroidClient) uploadSingleFile(ip, port, targetDir, filePath string) e
 
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)
-	tracker := NewProgressTracker(c.ctx, file, filepath.Base(filePath), stat.Size(), "ul")
+	tracker := NewProgressTracker(c.onEvent, file, filepath.Base(filePath), stat.Size(), "ul")
 
 	go func() {
 		defer pw.Close()
 		defer writer.Close()
-		defer runtime.EventsEmit(c.ctx, "transfer_complete", tracker.GetID())
+		defer c.emit("transfer_complete", tracker.GetID())
 		part, _ := writer.CreateFormFile("files", filepath.Base(filePath))
 		io.Copy(part, &ctxReader{r: tracker, ctx: transferCtx})
 	}()
@@ -407,9 +444,9 @@ func (c *AndroidClient) uploadSingleFile(ip, port, targetDir, filePath string) e
 	req.Header.Set("Authorization", "Bearer "+c.sessionManager.GetOutboundToken(ip))
 
 	client := &http.Client{}
-	runtime.EventsEmit(c.ctx, "upload_start")
+	c.emit("upload_start")
 	resp, err := client.Do(req)
-	runtime.EventsEmit(c.ctx, "upload_complete")
+	c.emit("upload_complete")
 
 	if err != nil {
 		if transferCtx.Err() != nil {

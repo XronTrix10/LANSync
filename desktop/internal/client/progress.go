@@ -1,36 +1,33 @@
 package client
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"time"
 
 	"lansync/internal/models"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-// ProgressTracker wraps an io.Reader to track speed and emit Wails events
+// ProgressTracker wraps an io.Reader to track transfer speed and emit progress events.
 type ProgressTracker struct {
 	io.Reader
-	ctx         context.Context
 	id          string
 	filename    string
 	total       int64
 	transferred int64
 	lastEmit    time.Time
 	lastBytes   int64
+	onEvent     func(name string, data ...interface{})
 }
 
-func NewProgressTracker(ctx context.Context, reader io.Reader, filename string, total int64, prefix string) *ProgressTracker {
+func NewProgressTracker(onEvent func(name string, data ...interface{}), reader io.Reader, filename string, total int64, prefix string) *ProgressTracker {
 	return &ProgressTracker{
 		Reader:   reader,
-		ctx:      ctx,
 		id:       fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano()),
 		filename: filename,
 		total:    total,
 		lastEmit: time.Now(),
+		onEvent:  onEvent,
 	}
 }
 
@@ -63,18 +60,18 @@ func (pt *ProgressTracker) Read(p []byte) (int, error) {
 				direction = "upload"
 			}
 
-			payload := models.TransferProgress{
-				ID:          pt.id,
-				Filename:    pt.filename,
-				Total:       pt.total,
-				Transferred: pt.transferred,
-				Percent:     percent,
-				SpeedMBps:   speedBps / 1024 / 1024,
-				ETASeconds:  eta,
-				Direction:   direction,
+			if pt.onEvent != nil {
+				pt.onEvent("transfer_progress", models.TransferProgress{
+					ID:          pt.id,
+					Filename:    pt.filename,
+					Total:       pt.total,
+					Transferred: pt.transferred,
+					Percent:     percent,
+					SpeedMBps:   speedBps / 1024 / 1024,
+					ETASeconds:  eta,
+					Direction:   direction,
+				})
 			}
-
-			runtime.EventsEmit(pt.ctx, "transfer_progress", payload)
 			pt.lastEmit = now
 			pt.lastBytes = pt.transferred
 		}
