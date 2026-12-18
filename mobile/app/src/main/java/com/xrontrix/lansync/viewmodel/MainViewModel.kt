@@ -11,9 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import bridge.Bridge
 import bridge.BridgeCallback
+import com.xrontrix.lansync.data.DirectShareHelper
 import com.xrontrix.lansync.data.PreferencesManager
 import com.xrontrix.lansync.data.RecentDevice
 import com.xrontrix.lansync.network.FileTransferManager
+import com.xrontrix.lansync.network.NotificationHelper
 import com.xrontrix.lansync.ui.screens.FileInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,6 +27,17 @@ data class DiscoveredDevice(
     val deviceName: String,
     val os: String,
     val deviceId: String = ""
+)
+
+data class ActiveTransfer(
+    val id: String,
+    val filename: String,
+    val total: Long,
+    val transferred: Long,
+    val percent: Int,
+    val speedMBps: Double,
+    val etaSeconds: Int,
+    val direction: String // "upload" (sending) or "download" (receiving)
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application), BridgeCallback {
@@ -47,6 +60,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     val remoteFiles = mutableStateOf<List<FileInfo>>(emptyList())
     val isLoadingFiles = mutableStateOf(false)
     val discoveredDevices = mutableStateOf<List<DiscoveredDevice>>(emptyList())
+    val activeTransfers = mutableStateOf<Map<String, ActiveTransfer>>(emptyMap())
+    val pendingShareUris = mutableStateOf<List<Uri>>(emptyList())
+    val pendingShareText = mutableStateOf<String?>(null)
     val clearIPInputTrigger = mutableIntStateOf(0)
 
     private lateinit var prefsManager: PreferencesManager
@@ -56,16 +72,110 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     private val autoHandledSessionIds = mutableSetOf<String>()
 
     var onToggleForegroundService: ((Boolean) -> Unit)? = null
+    var onTransferWakeLockChanged: ((Boolean) -> Unit)? = null
+    private var wakeLockCount = 0
+    private val wakeLockLock = Any()
+
+    fun acquireWakeLock() {
+        val shouldAcquire = synchronized(wakeLockLock) {
+            wakeLockCount++
+            wakeLockCount == 1
+        }
+        if (shouldAcquire) {
+            runOnUiThread { onTransferWakeLockChanged?.invoke(true) }
+        }
+    }
+
+    fun releaseWakeLock(count: Int = 1) {
+        val shouldRelease = synchronized(wakeLockLock) {
+            val wasActive = wakeLockCount > 0
+            wakeLockCount = (wakeLockCount - count).coerceAtLeast(0)
+            wasActive && wakeLockCount == 0
+        }
+        if (shouldRelease) {
+            runOnUiThread { onTransferWakeLockChanged?.invoke(false) }
+        }
+    }
 
     fun initialize(prefs: PreferencesManager, transfer: FileTransferManager) {
         prefsManager = prefs
         transferManager = transfer
         recentDevicesState.value = prefsManager.getRecentDevices()
+        refreshDirectShareShortcuts()
+    }
+
+    private fun refreshDirectShareShortcuts() {
+        DirectShareHelper.updateShortcuts(context, activeDeviceIP.value, recentDevicesState.value)
+    }
+
+    fun handleIncomingShare(uris: List<Uri>, text: String?, targetIp: String?) {
+        if (uris.isEmpty() && text.isNullOrBlank()) return
+        if (!targetIp.isNullOrBlank()) {
+            sendSharedItemsToDevice(targetIp, uris, text)
+            return
+        }
+        pendingShareUris.value = uris
+        pendingShareText.value = text
+    }
+
+    fun dismissPendingShare() {
+        pendingShareUris.value = emptyList()
+        pendingShareText.value = null
+    }
+
+    fun sendSharedItemsToDevice(
+        ip: String,
+        uris: List<Uri> = pendingShareUris.value,
+        text: String? = pendingShareText.value
+    ) {
+        pendingShareUris.value = emptyList()
+        pendingShareText.value = null
+
+        val dispatch = {
+            if (uris.isNotEmpty()) {
+                transferManager.uploadFiles(
+                    ip = ip,
+                    currentPath = "/",
+                    uris = uris,
+                    toDownloads = true,
+                    onComplete = {},
+                    onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
+                )
+            } else if (!text.isNullOrBlank()) {
+                Thread {
+                    try {
+                        Bridge.shareMobileClipboard(ip, "34931", text.toByteArray(Charsets.UTF_8), "text/plain")
+                        runOnUiThread { Toast.makeText(context, "Sent text to device!", Toast.LENGTH_SHORT).show() }
+                    } catch (e: Exception) {
+                        runOnUiThread { Toast.makeText(context, "Share failed: ${e.message}", Toast.LENGTH_LONG).show() }
+                    }
+                }.start()
+            }
+        }
+
+        val isAlreadyConnected = activeDeviceIP.value == ip || runCatching { Bridge.getSessionToken(ip).isNotEmpty() }.getOrDefault(false)
+        if (isAlreadyConnected) {
+            val deviceName = recentDevicesState.value.find { it.ip == ip }?.name
+                ?: discoveredDevices.value.find { it.ip == ip }?.deviceName
+                ?: "Device"
+            activeDeviceIP.value = ip
+            runOnUiThread {
+                Toast.makeText(context, "$deviceName is already connected", Toast.LENGTH_SHORT).show()
+            }
+            dispatch()
+        } else {
+            connectToDevice(ip) { connected ->
+                if (connected) {
+                    dispatch()
+                }
+            }
+        }
     }
 
     fun removeRecentDevice(ip: String) {
         prefsManager.removeDevice(ip)
         recentDevicesState.value = prefsManager.getRecentDevices()
+        refreshDirectShareShortcuts()
         Toast.makeText(context, "Device removed", Toast.LENGTH_SHORT).show()
     }
 
@@ -108,6 +218,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     fun connectToDevice(ip: String, onResult: (Boolean) -> Unit) {
+        val cleanIp = ip.substringBefore(":").trim()
+        val isAlreadyConnected = activeDeviceIP.value == cleanIp || runCatching { Bridge.getSessionToken(cleanIp).isNotEmpty() }.getOrDefault(false)
+        if (isAlreadyConnected) {
+            val deviceName = recentDevicesState.value.find { it.ip == cleanIp }?.name
+                ?: discoveredDevices.value.find { it.ip == cleanIp }?.deviceName
+                ?: "Device"
+            activeDeviceIP.value = cleanIp
+            runOnUiThread {
+                Toast.makeText(context, "$deviceName is already connected", Toast.LENGTH_SHORT).show()
+            }
+            onResult(true)
+            return
+        }
+
         isConnecting.value = true
         Toast.makeText(context, "Asking to connect...", Toast.LENGTH_SHORT).show()
 
@@ -130,8 +254,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                         activeDeviceIP.value = ip
                         prefsManager.saveRecentDevice(ip, connectedDeviceName, os, deviceId)
                         recentDevicesState.value = prefsManager.getRecentDevices()
+                        refreshDirectShareShortcuts()
                         onToggleForegroundService?.invoke(true)
                         clearIPInputTrigger.intValue++
+                        NotificationHelper.showDeviceConnected(context, connectedDeviceName)
                         Toast.makeText(context, "Connected securely!", Toast.LENGTH_SHORT).show()
                         onResult(true)
                     } else {
@@ -150,9 +276,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     fun disconnectFromDevice(ip: String) {
+        val deviceName = recentDevicesState.value.find { it.ip == ip }?.name ?: "Device"
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
         activeDeviceIP.value = null
-        Toast.makeText(context, "Disconnected", Toast.LENGTH_SHORT).show()
+        refreshDirectShareShortcuts()
+        NotificationHelper.showDeviceDisconnected(context, deviceName)
+        Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
     }
 
     private fun fetchDeviceIdentity(ip: String): Triple<String, String, String>? {
@@ -170,6 +299,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
     override fun onConnectionRequested(ip: String?, deviceName: String?) {
         if (ip == null || deviceName == null) return
+
+        val isAlreadyConnected = activeDeviceIP.value == ip || runCatching { Bridge.getSessionToken(ip).isNotEmpty() }.getOrDefault(false)
+        if (isAlreadyConnected) {
+            runOnUiThread {
+                activeDeviceIP.value = ip
+                Toast.makeText(context, "$deviceName is already connected", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
 
         val savedDevice = prefsManager.getRecentDevices().find { it.ip == ip || it.name == deviceName }
 
@@ -265,8 +403,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         activeDeviceIP.value = req.first
         prefsManager.saveRecentDevice(req.first, req.second, req.third)
         recentDevicesState.value = prefsManager.getRecentDevices()
+        refreshDirectShareShortcuts()
         onToggleForegroundService?.invoke(true)
         incomingRequest.value = null
+        NotificationHelper.showDeviceConnected(context, req.second)
         Toast.makeText(context, "Connected to ${req.second}", Toast.LENGTH_SHORT).show()
     }
 
@@ -295,7 +435,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                                 name = f.getString("name"),
                                 path = f.getString("path"),
                                 size = f.optLong("size", 0),
-                                isDir = f.getBoolean("isDir")
+                                isDir = f.getBoolean("isDir"),
+                                modTime = f.optString("modTime", "")
                             )
                         )
                     }
@@ -348,30 +489,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
     fun uploadFiles(ip: String, path: String, uris: List<Uri>) {
         isLoadingFiles.value = true
-        transferManager.uploadFiles(ip, path, uris) {
-            fetchRemoteFiles(ip, path)
-        }
+        transferManager.uploadFiles(
+            ip,
+            path,
+            uris,
+            onComplete = { fetchRemoteFiles(ip, path) },
+            onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
+        )
     }
 
     fun uploadFolder(ip: String, path: String, treeUri: Uri) {
         isLoadingFiles.value = true
-        transferManager.uploadFolder(ip, path, treeUri,
+        transferManager.uploadFolder(
+            ip,
+            path,
+            treeUri,
             onComplete = { fetchRemoteFiles(ip, path) },
-            onError = { isLoadingFiles.value = false }
+            onError = { isLoadingFiles.value = false },
+            onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
         )
     }
 
     fun downloadFiles(ip: String, selectedFiles: List<FileInfo>) {
-        transferManager.downloadFiles(ip, selectedFiles)
+        transferManager.downloadFiles(
+            ip,
+            selectedFiles,
+            onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
+        )
     }
 
     override fun onDeviceDropped(ip: String?) {
         runOnUiThread {
+            val deviceName = recentDevicesState.value.find { it.ip == ip }?.name ?: "Device"
             if (activeDeviceIP.value == ip) {
+                val droppedCount = activeTransfers.value.size
                 activeDeviceIP.value = null
+                activeTransfers.value = emptyMap()
+                if (droppedCount > 0) releaseWakeLock(droppedCount)
+                refreshDirectShareShortcuts()
                 onToggleForegroundService?.invoke(false)
             }
-            Toast.makeText(context, "Device disconnected: $ip", Toast.LENGTH_SHORT).show()
+            NotificationHelper.showDeviceDisconnected(context, deviceName)
+            Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onTransferProgress(jsonString: String?) {
+        if (jsonString == null) return
+        runCatching {
+            val obj = JSONObject(jsonString)
+            val transfer = ActiveTransfer(
+                id = obj.getString("id"),
+                filename = obj.optString("filename", "File"),
+                total = obj.optLong("total", 0L),
+                transferred = obj.optLong("transferred", 0L),
+                percent = obj.optInt("percent", 0),
+                speedMBps = obj.optDouble("speedMBps", 0.0),
+                etaSeconds = obj.optInt("etaSeconds", 0),
+                direction = obj.optString("direction", "download")
+            )
+            runOnUiThread {
+                val isNew = !activeTransfers.value.containsKey(transfer.id)
+                activeTransfers.value = activeTransfers.value + (transfer.id to transfer)
+                if (isNew) acquireWakeLock()
+            }
+        }
+    }
+
+    override fun onTransferComplete(id: String?) {
+        if (id == null) return
+        runOnUiThread {
+            if (activeTransfers.value.containsKey(id)) {
+                activeTransfers.value = activeTransfers.value - id
+                releaseWakeLock()
+            }
         }
     }
 

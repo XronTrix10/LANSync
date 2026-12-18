@@ -40,6 +40,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [deviceName, setDeviceName] = useState("");
   const [sharedDir, setSharedDir] = useState("");
+  const [downloadDir, setDownloadDir] = useState("");
   const [homeDir, setHomeDir] = useState("");
   const [uploading, setUploading] = useState(false);
   const [incomingAutoConnectReq, setIncomingAutoConnectReq] =
@@ -164,6 +165,10 @@ export default function App() {
     GetDeviceName().then(setDeviceName);
     GetHomeDir().then(setHomeDir);
     GetSharedDir().then(setSharedDir);
+    const goApp = (window as any)?.go?.main?.App;
+    if (typeof goApp?.GetDownloadDir === "function") {
+      goApp.GetDownloadDir().then(setDownloadDir);
+    }
 
     const networkPoll = setInterval(
       () => GetLocalIPs().then(setLocalIPs),
@@ -204,9 +209,33 @@ export default function App() {
       },
     );
 
-    if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission();
-    }
+    EventsOn("menu:open_settings", () => setShowSettings(true));
+    EventsOn("menu:refresh_network", () => {
+      GetLocalIPs().then(setLocalIPs);
+      showToast("Network refreshed", "success");
+    });
+    EventsOn("menu:share_clipboard", () => {
+      if (activeDeviceIPRef.current) {
+        handleShareClipboard();
+      } else {
+        showToast("No device connected", "error");
+      }
+    });
+    EventsOn("menu:cancel_transfers", () => {
+      if (activeDeviceIPRef.current) {
+        CancelTransfers(activeDeviceIPRef.current);
+      }
+    });
+    EventsOn("menu:disconnect", () => {
+      if (activeDeviceIPRef.current) {
+        Disconnect(activeDeviceIPRef.current);
+      }
+    });
+    EventsOn("menu:reload_files", () => {
+      if (activeDeviceIPRef.current) {
+        navigateTo(currentPathRef.current, activeDeviceIPRef.current);
+      }
+    });
 
     return () => {
       clearInterval(networkPoll);
@@ -220,18 +249,31 @@ export default function App() {
       EventsOff("wails:file-drop");
       EventsOff("autoconnect_requested");
       EventsOff("autoconnect_disabled");
+      EventsOff("menu:open_settings");
+      EventsOff("menu:refresh_network");
+      EventsOff("menu:share_clipboard");
+      EventsOff("menu:cancel_transfers");
+      EventsOff("menu:disconnect");
+      EventsOff("menu:reload_files");
     };
   }, [
     onConnectionRequested,
     onConnectionLost,
     handleNativeFileDrop,
+    handleShareClipboard,
+    navigateTo,
     setRecentDevices,
+    showToast,
   ]);
 
   const handleSaveSettings = async () => {
     try {
       await SaveDeviceName(deviceName);
       await SaveSharedDir(sharedDir);
+      const goApp = (window as any)?.go?.main?.App;
+      if (downloadDir && typeof goApp?.SaveDownloadDir === "function") {
+        await goApp.SaveDownloadDir(downloadDir);
+      }
       setShowSettings(false);
       showToast("Settings saved", "success");
     } catch {
@@ -330,9 +372,11 @@ export default function App() {
         isOpen={showSettings}
         deviceName={deviceName}
         sharedDir={sharedDir}
+        downloadDir={downloadDir}
         homeDir={homeDir}
         setDeviceName={setDeviceName}
         setSharedDir={setSharedDir}
+        setDownloadDir={setDownloadDir}
         onClose={() => setShowSettings(false)}
         onSave={handleSaveSettings}
       />

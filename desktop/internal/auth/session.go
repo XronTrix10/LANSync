@@ -71,6 +71,19 @@ func (sm *SessionManager) RemoveSession(ip string) {
 	delete(sm.outboundTokens, ip)
 }
 
+// RemoveSessionIfOutboundToken removes the session only if its outbound token
+// still matches expectedToken, preventing stale heartbeats from killing a newer session.
+func (sm *SessionManager) RemoveSessionIfOutboundToken(ip string, expectedToken string) bool {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if current, exists := sm.outboundTokens[ip]; !exists || current != expectedToken {
+		return false
+	}
+	delete(sm.inboundTokens, ip)
+	delete(sm.outboundTokens, ip)
+	return true
+}
+
 // startSweeper runs constantly in the background, cleaning up stale connections
 func (sm *SessionManager) startSweeper() {
 	for {

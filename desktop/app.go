@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"net/http"
 	"os"
@@ -17,9 +18,14 @@ import (
 	"lansync/internal/config"
 	"lansync/internal/discovery"
 	"lansync/internal/models"
+	"lansync/internal/notify"
+	"lansync/internal/power"
 	"lansync/internal/server"
 	"lansync/internal/sys"
 )
+
+//go:embed frontend/src/assets/images/lanSync.png
+var appIcon []byte
 
 type App struct {
 	ctx              context.Context
@@ -27,21 +33,49 @@ type App struct {
 	androidClient    *client.AndroidClient
 	desktopServer    *server.DesktopServer
 	clipboardManager *clipboard.ClipboardManager
+	powerManager     *power.Manager
 }
 
 func NewApp() *App { return &App{} }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	notify.Init(appIcon)
 	a.sessionManager = auth.NewSessionManager(func(droppedIP string) {
 		a.CancelTransfers(droppedIP) // Ensures disconnect sweeps all streams
 		runtime.EventsEmit(a.ctx, "connection_lost", droppedIP)
 	})
 
+	a.powerManager = power.NewManager()
 	a.clipboardManager = clipboard.NewClipboardManager(ctx, a.sessionManager, false)
 	a.androidClient = client.NewAndroidClient(ctx, a.sessionManager)
+	a.androidClient.SetPowerManager(a.powerManager)
 	a.desktopServer = server.NewDesktopServer(a.sessionManager, a.clipboardManager)
 	a.desktopServer.SetContext(ctx)
+	a.desktopServer.SetPowerManager(a.powerManager)
+	a.desktopServer.SetDownloadDirProvider(func() string {
+		return a.GetDownloadDir()
+	})
+	a.desktopServer.SetCallbacks(server.ServerCallbacks{
+		OnConnectionRequested: func(req models.ConnectionRequest) {
+			runtime.EventsEmit(a.ctx, "connection_requested", req)
+		},
+		OnConnectionLost: func(ip string) {
+			runtime.EventsEmit(a.ctx, "connection_lost", ip)
+		},
+		OnAutoConnectRequested: func(req models.AutoConnectPayload) {
+			runtime.EventsEmit(a.ctx, "autoconnect_requested", req)
+		},
+		OnAutoConnectDisabled: func(req models.AutoConnectPayload) {
+			runtime.EventsEmit(a.ctx, "autoconnect_disabled", req)
+		},
+		OnTransferProgress: func(progress models.TransferProgress) {
+			runtime.EventsEmit(a.ctx, "transfer_progress", progress)
+		},
+		OnTransferComplete: func(id string) {
+			runtime.EventsEmit(a.ctx, "transfer_complete", id)
+		},
+	})
 
 	go a.desktopServer.Start("34931")
 
@@ -54,6 +88,28 @@ func (a *App) startup(ctx context.Context) {
 			runtime.EventsEmit(a.ctx, "devices_discovered", devices)
 		},
 	)
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	if a.powerManager != nil {
+		a.powerManager.Close()
+	}
+}
+
+func (a *App) SendNotification(title string, body string) {
+	notify.Send(title, body)
+}
+
+func (a *App) AcquireSleepLock() {
+	if a.powerManager != nil {
+		a.powerManager.Acquire()
+	}
+}
+
+func (a *App) ReleaseSleepLock() {
+	if a.powerManager != nil {
+		a.powerManager.Release()
+	}
 }
 
 // ── THE KILL SWITCH TRIGGER (Called from React UI) ──
@@ -210,6 +266,19 @@ func (a *App) SaveSharedDir(path string) error {
 		a.desktopServer.SharedDir = path
 	}
 	return err
+}
+func (a *App) GetDownloadDir() string {
+	cfg := config.Load()
+	if cfg.DownloadDir == "" {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, "Downloads", "LANSync")
+	}
+	return cfg.DownloadDir
+}
+func (a *App) SaveDownloadDir(path string) error {
+	cfg := config.Load()
+	cfg.DownloadDir = path
+	return config.Save(cfg)
 }
 func (a *App) ShareClipboardText(ip string, port string) error {
 	if a.sessionManager.GetOutboundToken(ip) == "" {

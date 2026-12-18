@@ -4,6 +4,8 @@ import {models} from '../models';
 
 export function AcceptConnection(arg1:string):Promise<void>;
 
+export function AcquireSleepLock():Promise<void>;
+
 export function CancelTransfers(arg1:string):Promise<void>;
 
 export function DisableAutoConnect(arg1:string):Promise<void>;
@@ -17,6 +19,8 @@ export function DownloadFolder(arg1:string,arg2:string,arg3:string):Promise<stri
 export function GetDeviceID():Promise<string>;
 
 export function GetDeviceName():Promise<string>;
+
+export function GetDownloadDir():Promise<string>;
 
 export function GetHomeDir():Promise<string>;
 
@@ -40,6 +44,8 @@ export function PushToAndroid(arg1:string,arg2:string,arg3:string,arg4:Array<str
 
 export function RejectConnection(arg1:string):Promise<void>;
 
+export function ReleaseSleepLock():Promise<void>;
+
 export function RequestAutoConnect(arg1:string):Promise<void>;
 
 export function RequestConnection(arg1:string,arg2:string):Promise<models.ConnectionResponse>;
@@ -48,10 +54,14 @@ export function ResolveAutoConnect(arg1:string,arg2:boolean):Promise<void>;
 
 export function SaveDeviceName(arg1:string):Promise<void>;
 
+export function SaveDownloadDir(arg1:string):Promise<void>;
+
 export function SaveSharedDir(arg1:string):Promise<void>;
 
 export function SelectDirectory():Promise<string>;
 
 export function SelectFiles():Promise<Array<string>>;
+
+export function SendNotification(arg1:string,arg2:string):Promise<void>;
 
 export function ShareClipboardText(arg1:string,arg2:string):Promise<void>;

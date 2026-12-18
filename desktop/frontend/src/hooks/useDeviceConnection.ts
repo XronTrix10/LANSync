@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AcceptConnection,
   IdentifyDevice,
@@ -29,6 +29,15 @@ export function useDeviceConnection(showToast: ShowToast) {
   const [recentDevices, setRecentDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const devicesRef = useRef<Device[]>([]);
+  const recentDevicesRef = useRef<Device[]>([]);
+  useEffect(() => {
+    devicesRef.current = devices;
+  }, [devices]);
+  useEffect(() => {
+    recentDevicesRef.current = recentDevices;
+  }, [recentDevices]);
+
   const addRecentDevice = useCallback((device: Device) => {
     setRecentDevices((prev) => pushToRecentDevices(prev, device));
   }, []);
@@ -40,13 +49,31 @@ export function useDeviceConnection(showToast: ShowToast) {
   const connectToDevice = useCallback(
     async (ipToConnect: string = newDeviceIP) => {
       if (!ipToConnect) return;
+      const normalizedIP = ipToConnect.split(":")[0].trim();
+      const existingByIP = devicesRef.current.find(
+        (d) => d.ip.split(":")[0] === normalizedIP,
+      );
+      if (existingByIP) {
+        setActiveDeviceIP(existingByIP.ip);
+        setNewDeviceIP("");
+        showToast(`${existingByIP.deviceName} is already connected`, "success");
+        return;
+      }
+
       setLoading(true);
       try {
         const device: any = await IdentifyDevice(ipToConnect);
-        showToast(
-          `Asking ${device.deviceName || ipToConnect} to connect...`,
-          "success",
+        const existingById = devicesRef.current.find(
+          (d) =>
+            d.ip === device.ip ||
+            (device.deviceId && d.deviceId === device.deviceId),
         );
+        if (existingById) {
+          setActiveDeviceIP(existingById.ip);
+          setNewDeviceIP("");
+          showToast(`${existingById.deviceName} is already connected`, "success");
+          return;
+        }
 
         const response = await RequestConnection(device.ip, device.port);
 
@@ -55,7 +82,15 @@ export function useDeviceConnection(showToast: ShowToast) {
           device.deviceId = response.deviceId;
 
           setDevices((prev) => {
-            if (prev.some((d) => d.ip === device.ip)) return prev;
+            if (
+              prev.some(
+                (d) =>
+                  d.ip === device.ip ||
+                  (device.deviceId && d.deviceId === device.deviceId),
+              )
+            ) {
+              return prev;
+            }
             return [...prev, device];
           });
           setActiveDeviceIP(device.ip);
@@ -89,7 +124,18 @@ export function useDeviceConnection(showToast: ShowToast) {
       deviceId: pendingRequest.deviceId,
       autoConnect: pendingRequest.autoConnect,
     };
-    setDevices((prev) => [...prev, newDevice]);
+    setDevices((prev) => {
+      if (
+        prev.some(
+          (d) =>
+            d.ip === newDevice.ip ||
+            (newDevice.deviceId && d.deviceId === newDevice.deviceId),
+        )
+      ) {
+        return prev;
+      }
+      return [...prev, newDevice];
+    });
     setActiveDeviceIP(newDevice.ip);
     addRecentDevice(newDevice);
     setPendingRequest(null);
@@ -104,6 +150,16 @@ export function useDeviceConnection(showToast: ShowToast) {
 
   const onConnectionRequested = useCallback(
     (req: ConnectionRequest) => {
+      const alreadyConnected = devicesRef.current.some(
+        (d) =>
+          d.ip === req.ip || (req.deviceId && d.deviceId === req.deviceId),
+      );
+      if (alreadyConnected) {
+        setActiveDeviceIP(req.ip);
+        showToast(`${req.deviceName} is already connected`, "success");
+        return;
+      }
+
       // const recentList = pushToRecentDevices([], req); // Extract without local storage util direct
       const savedString = localStorage.getItem("lansync_recent_devices");
       const savedDevices: Device[] = savedString ? JSON.parse(savedString) : [];
@@ -141,14 +197,15 @@ export function useDeviceConnection(showToast: ShowToast) {
     [addRecentDevice, showToast],
   );
 
-  const onConnectionLost = useCallback(
-    (ip: string) => {
-      setDevices((prev) => prev.filter((d) => d.ip !== ip));
-      setActiveDeviceIP((current) => (current === ip ? null : current));
-      showToast("Device got disconnected", "error");
-    },
-    [showToast],
-  );
+  const onConnectionLost = useCallback((ip: string) => {
+    const deviceName =
+      devicesRef.current.find((d) => d.ip === ip)?.deviceName ||
+      recentDevicesRef.current.find((d) => d.ip === ip)?.deviceName ||
+      "Device";
+    setDevices((prev) => prev.filter((d) => d.ip !== ip));
+    setActiveDeviceIP((current) => (current === ip ? null : current));
+    sendOSNotification("Device Disconnected", `${deviceName} disconnected`);
+  }, []);
 
   return {
     devices,

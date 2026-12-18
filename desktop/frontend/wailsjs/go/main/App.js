@@ -6,6 +6,10 @@ export function AcceptConnection(arg1) {
   return window['go']['main']['App']['AcceptConnection'](arg1);
 }
 
+export function AcquireSleepLock() {
+  return window['go']['main']['App']['AcquireSleepLock']();
+}
+
 export function CancelTransfers(arg1) {
   return window['go']['main']['App']['CancelTransfers'](arg1);
 }
@@ -32,6 +36,10 @@ export function GetDeviceID() {
 
 export function GetDeviceName() {
   return window['go']['main']['App']['GetDeviceName']();
+}
+
+export function GetDownloadDir() {
+  return window['go']['main']['App']['GetDownloadDir']();
 }
 
 export function GetHomeDir() {
@@ -78,6 +86,10 @@ export function RejectConnection(arg1) {
   return window['go']['main']['App']['RejectConnection'](arg1);
 }
 
+export function ReleaseSleepLock() {
+  return window['go']['main']['App']['ReleaseSleepLock']();
+}
+
 export function RequestAutoConnect(arg1) {
   return window['go']['main']['App']['RequestAutoConnect'](arg1);
 }
@@ -94,6 +106,10 @@ export function SaveDeviceName(arg1) {
   return window['go']['main']['App']['SaveDeviceName'](arg1);
 }
 
+export function SaveDownloadDir(arg1) {
+  return window['go']['main']['App']['SaveDownloadDir'](arg1);
+}
+
 export function SaveSharedDir(arg1) {
   return window['go']['main']['App']['SaveSharedDir'](arg1);
 }
@@ -104,6 +120,10 @@ export function SelectDirectory() {
 
 export function SelectFiles() {
   return window['go']['main']['App']['SelectFiles']();
+}
+
+export function SendNotification(arg1, arg2) {
+  return window['go']['main']['App']['SendNotification'](arg1, arg2);
 }
 
 export function ShareClipboardText(arg1, arg2) {

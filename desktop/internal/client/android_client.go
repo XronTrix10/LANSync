@@ -18,6 +18,7 @@ import (
 
 	"lansync/internal/auth"
 	"lansync/internal/models"
+	"lansync/internal/power"
 	"lansync/internal/sys"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -62,11 +63,16 @@ func (cr *ctxReader) Read(p []byte) (int, error) {
 type AndroidClient struct {
 	ctx              context.Context
 	sessionManager   *auth.SessionManager
+	powerManager     *power.Manager
 	OnConnectionDrop func(ip string)
 }
 
 func NewAndroidClient(ctx context.Context, sm *auth.SessionManager) *AndroidClient {
 	return &AndroidClient{ctx: ctx, sessionManager: sm}
+}
+
+func (c *AndroidClient) SetPowerManager(pm *power.Manager) {
+	c.powerManager = pm
 }
 
 func (c *AndroidClient) SetDropCallback(cb func(string)) {
@@ -132,7 +138,7 @@ func (c *AndroidClient) RequestConnection(targetIP string, targetPort string, my
 
 	if result.Accepted {
 		c.sessionManager.RegisterSession(targetIP, tokenForB, result.TokenForA)
-		go c.startHeartbeatLoop(targetIP, targetPort)
+		go c.startHeartbeatLoop(targetIP, targetPort, result.TokenForA)
 
 		if result.DeviceName == "" {
 			result.DeviceName = "Unknown Device"
@@ -196,11 +202,11 @@ func (c *AndroidClient) DisableAutoConnect(targetIP, targetPort, myDeviceID, myD
 	return nil
 }
 
-func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string) {
+func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string, initialToken string) {
 	for {
 		time.Sleep(5 * time.Second)
 		token := c.sessionManager.GetOutboundToken(targetIP)
-		if token == "" {
+		if token == "" || token != initialToken {
 			return
 		}
 		req, _ := http.NewRequest("GET", fmt.Sprintf("http://%s:%s/api/ping", targetIP, targetPort), nil)
@@ -209,7 +215,12 @@ func (c *AndroidClient) startHeartbeatLoop(targetIP string, targetPort string) {
 
 		resp, err := client.Do(req)
 		if err != nil || resp.StatusCode != http.StatusOK {
-			c.sessionManager.RemoveSession(targetIP)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if !c.sessionManager.RemoveSessionIfOutboundToken(targetIP, initialToken) {
+				return
+			}
 			CancelClientTransfersForIP(targetIP)
 
 			if c.OnConnectionDrop != nil {
@@ -260,6 +271,11 @@ func (c *AndroidClient) StreamFileFromAndroid(ip string, port string, path strin
 	transferCtx, cancelTransfer := context.WithCancel(c.ctx)
 	registerClientTransfer(ip, cancelTransfer)
 	defer cancelTransfer()
+
+	if c.powerManager != nil {
+		c.powerManager.Acquire()
+		defer c.powerManager.Release()
+	}
 
 	req, _ := http.NewRequestWithContext(transferCtx, "GET", baseURL.String(), nil)
 	req.Header.Set("Authorization", "Bearer "+c.sessionManager.GetOutboundToken(ip))
@@ -368,6 +384,11 @@ func (c *AndroidClient) uploadSingleFile(ip, port, targetDir, filePath string) e
 	transferCtx, cancelTransfer := context.WithCancel(c.ctx)
 	registerClientTransfer(ip, cancelTransfer)
 	defer cancelTransfer()
+
+	if c.powerManager != nil {
+		c.powerManager.Acquire()
+		defer c.powerManager.Release()
+	}
 
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)

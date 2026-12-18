@@ -28,10 +28,13 @@ import androidx.navigation.compose.*
 import bridge.Bridge
 import com.xrontrix.lansync.R
 import com.xrontrix.lansync.ui.screens.BrowseScreen
+import com.xrontrix.lansync.ui.screens.DeviceIcon
 import com.xrontrix.lansync.ui.screens.HomeScreen
 import com.xrontrix.lansync.ui.screens.SettingsScreen
+import com.xrontrix.lansync.ui.screens.formatSize
 import com.xrontrix.lansync.ui.theme.*
 import com.xrontrix.lansync.viewmodel.MainViewModel
+import java.util.Locale
 
 @Composable
 fun MainScreen(
@@ -172,11 +175,188 @@ fun MainScreen(
         }
     }
 
+    val shareUris = viewModel.pendingShareUris.value
+    val shareText = viewModel.pendingShareText.value
+    if (shareUris.isNotEmpty() || !shareText.isNullOrBlank()) {
+        val candidates = buildList {
+            val addedIps = mutableSetOf<String>()
+            viewModel.activeDeviceIP.value?.let { activeIp ->
+                val recent = viewModel.recentDevicesState.value.find { it.ip == activeIp }
+                add(Triple(activeIp, recent?.name ?: "Connected Device", viewModel.activeDeviceOS.value))
+                addedIps.add(activeIp)
+            }
+            viewModel.discoveredDevices.value.forEach { d ->
+                if (addedIps.add(d.ip)) {
+                    add(Triple(d.ip, d.deviceName, d.os))
+                }
+            }
+            viewModel.recentDevicesState.value.forEach { r ->
+                if (addedIps.add(r.ip)) {
+                    add(Triple(r.ip, r.name, r.os))
+                }
+            }
+        }
+        val subtitle = when {
+            shareUris.size == 1 -> "Choose a device to send 1 file to:"
+            shareUris.size > 1 -> "Choose a device to send ${shareUris.size} files to:"
+            else -> "Choose a device to send shared text to:"
+        }
+
+        Dialog(
+            onDismissRequest = { viewModel.dismissPendingShare() },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Panel,
+                    border = BorderStroke(1.dp, Accent.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text("Send with LANSync", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(subtitle, color = TextMuted, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        if (candidates.isEmpty()) {
+                            Text(
+                                "No devices found yet. Make sure LANSync is open on your other device.",
+                                color = TextMuted,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                candidates.forEach { (ip, name, os) ->
+                                    val isConnected = ip == viewModel.activeDeviceIP.value
+                                    Surface(
+                                        onClick = { viewModel.sendSharedItemsToDevice(ip) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isConnected) Accent.copy(alpha = 0.1f) else Surface,
+                                        border = BorderStroke(1.dp, if (isConnected) Accent.copy(alpha = 0.4f) else Panel),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            DeviceIcon(os, if (isConnected) Accent else TextMuted, Modifier.size(20.dp))
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(name, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                                Text(
+                                                    if (isConnected) "$ip • Connected" else ip,
+                                                    color = if (isConnected) Accent else TextMuted,
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.upload_file),
+                                                contentDescription = "Send",
+                                                tint = Accent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { viewModel.dismissPendingShare() }) {
+                                Text("Cancel", color = TextMuted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Scaffold(
         bottomBar = {
-            val navBackStackEntry by navController.currentBackStackEntryAsState()
-            val currentRoute = navBackStackEntry?.destination?.route
-            NavigationBar(containerColor = Surface, contentColor = TextMuted) {
+            Column {
+                val activeTransfers = viewModel.activeTransfers.value.values.toList()
+                if (activeTransfers.isNotEmpty()) {
+                    Surface(
+                        color = Panel,
+                        border = BorderStroke(1.dp, Accent.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            activeTransfers.forEach { transfer ->
+                                val isUpload = transfer.direction == "upload"
+                                val label = if (isUpload) "Sending" else "Receiving"
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(
+                                                id = if (isUpload) R.drawable.upload_file else R.drawable.download
+                                            ),
+                                            contentDescription = label,
+                                            tint = Accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "$label ${transfer.filename}",
+                                            color = TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (transfer.total > 0) "${transfer.percent}%" else formatSize(transfer.transferred),
+                                            color = Accent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (transfer.total > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { (transfer.percent.coerceIn(0, 100)) / 100f },
+                                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            color = Accent,
+                                            trackColor = Surface
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                                            color = Accent,
+                                            trackColor = Surface
+                                        )
+                                    }
+                                    if (transfer.speedMBps > 0.0) {
+                                        Text(
+                                            text = String.format(Locale.US, "%.1f MB/s", transfer.speedMBps),
+                                            color = TextMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route
+                NavigationBar(containerColor = Surface, contentColor = TextMuted) {
                 NavigationBarItem(
                     icon = {
                         Icon(
@@ -218,6 +398,7 @@ fun MainScreen(
                     onClick = { navController.navigate("settings") },
                     colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = Accent.copy(alpha = 0.15f), unselectedIconColor = TextMuted, unselectedTextColor = TextMuted)
                 )
+            }
             }
         },
         containerColor = BgBase
