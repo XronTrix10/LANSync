@@ -204,6 +204,34 @@ export default function App() {
       },
     );
 
+    EventsOn("menu:open_settings", () => setShowSettings(true));
+    EventsOn("menu:refresh_network", () => {
+      GetLocalIPs().then(setLocalIPs);
+      showToast("Network refreshed", "success");
+    });
+    EventsOn("menu:share_clipboard", () => {
+      if (activeDeviceIPRef.current) {
+        handleShareClipboard();
+      } else {
+        showToast("No device connected", "error");
+      }
+    });
+    EventsOn("menu:cancel_transfers", () => {
+      if (activeDeviceIPRef.current) {
+        CancelTransfers(activeDeviceIPRef.current);
+      }
+    });
+    EventsOn("menu:disconnect", () => {
+      if (activeDeviceIPRef.current) {
+        Disconnect(activeDeviceIPRef.current);
+      }
+    });
+    EventsOn("menu:reload_files", () => {
+      if (activeDeviceIPRef.current) {
+        navigateTo(currentPathRef.current, activeDeviceIPRef.current);
+      }
+    });
+
     return () => {
       clearInterval(networkPoll);
       EventsOff("transfer_progress");
@@ -216,12 +244,21 @@ export default function App() {
       EventsOff("wails:file-drop");
       EventsOff("autoconnect_requested");
       EventsOff("autoconnect_disabled");
+      EventsOff("menu:open_settings");
+      EventsOff("menu:refresh_network");
+      EventsOff("menu:share_clipboard");
+      EventsOff("menu:cancel_transfers");
+      EventsOff("menu:disconnect");
+      EventsOff("menu:reload_files");
     };
   }, [
     onConnectionRequested,
     onConnectionLost,
     handleNativeFileDrop,
+    handleShareClipboard,
+    navigateTo,
     setRecentDevices,
+    showToast,
   ]);
 
   const handleSaveSettings = async () => {

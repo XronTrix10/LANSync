@@ -30,6 +30,7 @@ func main() {
 		Width:     1024,
 		Height:    768,
 		Frameless: !isMac,
+		Menu:      app.createMenu(),
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
