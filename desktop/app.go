@@ -153,6 +153,12 @@ func (a *App) DisableAutoConnect(ip string) error {
 
 func (a *App) AcceptConnection(ip string) { a.desktopServer.ResolveConnection(ip, true) }
 func (a *App) RejectConnection(ip string) { a.desktopServer.ResolveConnection(ip, false) }
+func (a *App) GetPendingRequests() []models.ConnectionRequest {
+	if a.desktopServer == nil {
+		return nil
+	}
+	return a.desktopServer.GetPendingRequests()
+}
 func (a *App) GetDeviceID() string        { return config.Load().DeviceID }
 
 func (a *App) Disconnect(ip string) {

@@ -20,7 +20,7 @@ import { TitleBar } from "./components/TitleBar";
 import { ToastContainer } from "./components/ToastContainer";
 import { TransferDrawer } from "./components/TransferDrawer";
 
-import { autoHandledSession, useAutoConnect } from "./hooks/useAutoConnect";
+import { useAutoConnect } from "./hooks/useAutoConnect";
 import { useDeviceConnection } from "./hooks/useDeviceConnection";
 import { useFileTransfer } from "./hooks/useFileTransfer";
 import { useToasts } from "./hooks/useToasts";
@@ -125,7 +125,7 @@ export default function App() {
     [setDevices, setActiveDeviceIP, showToast],
   );
 
-  useAutoConnect(discoveredDevices, handleAutoConnected);
+  useAutoConnect(discoveredDevices, devices, handleAutoConnected);
 
   const handleToggleAutoConnect = async (
     ip: string,
@@ -210,6 +210,14 @@ export default function App() {
       setDiscoveredDevices(devs || []);
     });
     EventsOn("connection_requested", onConnectionRequested);
+    // Replay any connection requests that arrived while the WebView was still initializing.
+    if (typeof goApp?.GetPendingRequests === "function") {
+      goApp.GetPendingRequests().then((pending: any[]) => {
+        if (Array.isArray(pending)) {
+          pending.forEach((req) => onConnectionRequested(req));
+        }
+      });
+    }
     EventsOn("autoconnect_requested", (req) => {
       setIncomingAutoConnectReq(req);
     });
@@ -249,7 +257,10 @@ export default function App() {
       if (activeDeviceIPRef.current) {
         const ip = activeDeviceIPRef.current;
         const dev = loadRecentDevices().find((d) => d.ip === ip);
-        if (dev?.deviceId) autoHandledSession.add(dev.deviceId);
+        if (dev?.autoConnect) {
+          showToast("Disable Auto-Connect first to disconnect", "error");
+          return;
+        }
         Disconnect(ip);
       }
     });
@@ -351,11 +362,10 @@ export default function App() {
           loading={connectionLoading}
           onSetActiveDevice={setActiveDeviceIP}
           onDisconnect={(ip) => {
-            const dev =
-              devices.find((d) => d.ip === ip) ||
-              recentDevices.find((d) => d.ip === ip);
-            if (dev?.deviceId) {
-              autoHandledSession.add(dev.deviceId);
+            const dev = recentDevices.find((d) => d.ip === ip);
+            if (dev?.autoConnect) {
+              showToast("Disable Auto-Connect first to disconnect", "error");
+              return;
             }
             Disconnect(ip);
           }}

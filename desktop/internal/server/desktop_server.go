@@ -191,6 +191,7 @@ type DesktopServer struct {
 	getDownloadDir     func() string
 	pendingAutoConnect map[string]chan bool
 	pendingRequests    map[string]chan bool
+	pendingRequestData map[string]models.ConnectionRequest
 	SharedDir          string
 	allowEmptyMissing  bool
 	mu                 sync.Mutex
@@ -213,6 +214,7 @@ func NewDesktopServer(sm *auth.SessionManager, cm *clipboard.ClipboardManager) *
 		clipboardManager:   cm,
 		pendingAutoConnect: make(map[string]chan bool),
 		pendingRequests:    make(map[string]chan bool),
+		pendingRequestData: make(map[string]models.ConnectionRequest),
 		SharedDir:          startupDir,
 	}
 }
@@ -357,6 +359,7 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 	decisionChan := make(chan bool)
 	s.mu.Lock()
 	s.pendingRequests[clientIP] = decisionChan
+	s.pendingRequestData[clientIP] = req
 	s.mu.Unlock()
 
 	if s.callbacks.OnConnectionRequested != nil {
@@ -416,7 +419,20 @@ func (s *DesktopServer) handleConnect(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	delete(s.pendingRequests, clientIP)
+	delete(s.pendingRequestData, clientIP)
 	s.mu.Unlock()
+}
+
+// GetPendingRequests returns any connection requests currently waiting for a decision.
+// Used by the frontend on startup to replay requests that arrived before the WebView mounted.
+func (s *DesktopServer) GetPendingRequests() []models.ConnectionRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := make([]models.ConnectionRequest, 0, len(s.pendingRequestData))
+	for _, req := range s.pendingRequestData {
+		list = append(list, req)
+	}
+	return list
 }
 
 func (s *DesktopServer) handleAutoConnectRequest(w http.ResponseWriter, r *http.Request) {

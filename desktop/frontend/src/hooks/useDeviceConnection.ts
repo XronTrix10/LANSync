@@ -11,7 +11,6 @@ import {
   removeFromRecentDevices,
 } from "../utils/deviceUtils";
 import { sendOSNotification } from "../utils/notificationUtils";
-import { autoHandledSession } from "./useAutoConnect"; // ── Import Session Lock ──
 
 type ShowToast = (
   message: string,
@@ -163,15 +162,13 @@ export function useDeviceConnection(showToast: ShowToast) {
       // const recentList = pushToRecentDevices([], req); // Extract without local storage util direct
       const savedString = localStorage.getItem("lansync_recent_devices");
       const savedDevices: Device[] = savedString ? JSON.parse(savedString) : [];
-      const savedDevice = savedDevices.find((d) => d.deviceId === req.deviceId);
+      const savedDevice = savedDevices.find(
+        (d) =>
+          (req.deviceId && d.deviceId === req.deviceId) || d.ip === req.ip,
+      );
 
-      // ── INBOUND SESSION CHECK ──
-      if (
-        savedDevice &&
-        savedDevice.autoConnect &&
-        !autoHandledSession.has(req.deviceId)
-      ) {
-        autoHandledSession.add(req.deviceId);
+      // ── INBOUND AUTO-CONNECT CHECK ──
+      if (savedDevice && savedDevice.autoConnect) {
         AcceptConnection(req.ip);
 
         const newDevice: Device = {
@@ -179,14 +176,21 @@ export function useDeviceConnection(showToast: ShowToast) {
           autoConnect: savedDevice.autoConnect,
         };
         setDevices((prev) => {
-          if (prev.some((d) => d.ip === newDevice.ip)) return prev;
+          if (
+            prev.some(
+              (d) =>
+                d.ip === newDevice.ip ||
+                (newDevice.deviceId && d.deviceId === newDevice.deviceId),
+            )
+          ) {
+            return prev;
+          }
           return [...prev, newDevice];
         });
         setActiveDeviceIP(newDevice.ip);
         addRecentDevice(newDevice);
         showToast(`Auto-connected to ${newDevice.deviceName}`, "success");
       } else {
-        // Fallback to manual if auto is off OR we already auto-connected this session
         setPendingRequest(req);
         sendOSNotification(
           "Connection Request",

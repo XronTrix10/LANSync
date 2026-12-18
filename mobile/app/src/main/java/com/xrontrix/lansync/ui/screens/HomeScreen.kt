@@ -354,20 +354,22 @@ fun HomeScreen(
                                     }
                                 }
                             }
-                            // Disconnect button
-                            Surface(
-                                onClick = onDisconnect,
-                                color = RedAccent.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.close),
-                                        contentDescription = "Disconnect",
-                                        tint = RedAccent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                            // Disconnect button (hidden while Auto-Connect is active)
+                            if (!activeDevice.autoConnect) {
+                                Surface(
+                                    onClick = onDisconnect,
+                                    color = RedAccent.copy(alpha = 0.1f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.close),
+                                            contentDescription = "Disconnect",
+                                            tint = RedAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

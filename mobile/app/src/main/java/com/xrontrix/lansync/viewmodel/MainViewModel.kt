@@ -75,8 +75,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     private lateinit var prefsManager: PreferencesManager
     private lateinit var transferManager: FileTransferManager
 
-    // ── THE IN-MEMORY SESSION LOCK ──
-    private val autoHandledSessionIds = mutableSetOf<String>()
+    // Tracks in-flight auto-connect requests so we don't fire duplicate simultaneous calls.
+    private val autoConnectInFlight = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     var onToggleForegroundService: ((Boolean) -> Unit)? = null
     var onTransferWakeLockChanged: ((Boolean) -> Unit)? = null
@@ -239,8 +239,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
             return
         }
 
-        isConnecting.value = true
-        Toast.makeText(context, "Asking to connect...", Toast.LENGTH_SHORT).show()
+        runOnUiThread {
+            isConnecting.value = true
+            Toast.makeText(context, "Asking to connect...", Toast.LENGTH_SHORT).show()
+        }
 
         Thread {
             try {
@@ -284,11 +286,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
     fun disconnectFromDevice(ip: String) {
         val recent = recentDevicesState.value.find { it.ip == ip }
-        val deviceName = recent?.name ?: "Device"
-        // Lock this device out from auto-reconnecting for the rest of this app session.
-        if (!recent?.deviceId.isNullOrEmpty()) {
-            autoHandledSessionIds.add(recent!!.deviceId)
+        if (recent?.autoConnect == true) {
+            runOnUiThread {
+                Toast.makeText(context, "Disable Auto-Connect first to disconnect", Toast.LENGTH_SHORT).show()
+            }
+            return
         }
+        val deviceName = recent?.name ?: "Device"
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
         activeDeviceIP.value = null
         refreshDirectShareShortcuts()
@@ -323,21 +327,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
         val savedDevice = prefsManager.getRecentDevices().find { it.ip == ip || it.name == deviceName }
 
-        // ── INBOUND SESSION CHECK ──
+        // ── INBOUND AUTO-CONNECT CHECK ──
         if (savedDevice != null && savedDevice.autoConnect) {
-            if (!autoHandledSessionIds.contains(savedDevice.deviceId)) {
-                autoHandledSessionIds.add(savedDevice.deviceId) // Lock it
-                runOnUiThread {
-                    Bridge.resolveConnection(ip, true)
-                    activeDeviceIP.value = ip
-                    activeDeviceOS.value = savedDevice.os
-                    prefsManager.saveRecentDevice(ip, deviceName, savedDevice.os, savedDevice.deviceId, true)
-                    recentDevicesState.value = prefsManager.getRecentDevices()
-                    onToggleForegroundService?.invoke(true)
-                    Toast.makeText(context, "Auto-connected to $deviceName", Toast.LENGTH_SHORT).show()
-                }
-                return
+            runOnUiThread {
+                Bridge.resolveConnection(ip, true)
+                activeDeviceIP.value = ip
+                activeDeviceOS.value = savedDevice.os
+                prefsManager.saveRecentDevice(ip, deviceName, savedDevice.os, savedDevice.deviceId, true)
+                recentDevicesState.value = prefsManager.getRecentDevices()
+                refreshDirectShareShortcuts()
+                onToggleForegroundService?.invoke(true)
+                NotificationHelper.showDeviceConnected(context, deviceName)
+                Toast.makeText(context, "Auto-connected to $deviceName", Toast.LENGTH_SHORT).show()
             }
+            return
         }
 
         // ── FALLBACK TO MANUAL PROMPT ──
@@ -350,7 +353,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     override fun onDevicesDiscovered(jsonString: String?) {
-        if (jsonString == null) return
+        if (jsonString.isNullOrBlank() || jsonString == "null") {
+            runOnUiThread { discoveredDevices.value = emptyList() }
+            return
+        }
         Thread {
             try {
                 val jsonArray = JSONArray(jsonString)
@@ -380,13 +386,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                     val recentList = prefsManager.getRecentDevices()
 
                     filteredDevs.forEach { availableDevice ->
-                        val savedDevice = recentList.find { it.deviceId == availableDevice.deviceId }
+                        val savedDevice = recentList.find {
+                            (availableDevice.deviceId.isNotEmpty() && it.deviceId == availableDevice.deviceId) ||
+                                it.ip == availableDevice.ip
+                        }
                         if (savedDevice != null && savedDevice.autoConnect) {
                             if (myId > availableDevice.deviceId) {
-                                // ── OUTBOUND SESSION CHECK ──
-                                if (!autoHandledSessionIds.contains(availableDevice.deviceId)) {
-                                    autoHandledSessionIds.add(availableDevice.deviceId) // Lock it
-                                    connectToDevice(availableDevice.ip) { }
+                                val lockKey = availableDevice.deviceId.ifEmpty { availableDevice.ip }
+                                if (autoConnectInFlight.add(lockKey)) {
+                                    runOnUiThread {
+                                        connectToDevice(availableDevice.ip) {
+                                            autoConnectInFlight.remove(lockKey)
+                                        }
+                                    }
                                 }
                             }
                         }

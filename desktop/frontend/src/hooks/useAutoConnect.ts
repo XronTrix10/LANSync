@@ -1,18 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GetDeviceID, RequestConnection } from "../../wailsjs/go/main/App";
-import type { DiscoveredDevice } from "../types";
+import type { Device, DiscoveredDevice } from "../types";
 import { loadRecentDevices } from "../utils/deviceUtils";
-
-// ── GLOBAL SESSION MEMORY LOCK ──
-// Stores devices we've already auto-connected to (or auto-accepted) this session.
-// It never clears until the app restarts.
-export const autoHandledSession = new Set<string>();
 
 export function useAutoConnect(
   availableDevices: DiscoveredDevice[],
+  connectedDevices: Device[],
   onConnected: (device: DiscoveredDevice) => void,
 ) {
   const [localId, setLocalId] = useState<string>("");
+  const inFlightRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     GetDeviceID().then(setLocalId);
@@ -25,26 +22,35 @@ export function useAutoConnect(
 
     availableDevices.forEach((availableDevice) => {
       const savedDevice = recentList.find(
-        (d) => d.deviceId === availableDevice.deviceId,
+        (d) =>
+          (availableDevice.deviceId && d.deviceId === availableDevice.deviceId) ||
+          d.ip === availableDevice.ip,
       );
 
-      if (savedDevice && savedDevice.autoConnect) {
-        if (localId > availableDevice.deviceId) {
-          // ── CHECK SESSION LOCK ──
-          if (!autoHandledSession.has(availableDevice.deviceId)) {
-            // Lock it permanently for this session
-            autoHandledSession.add(availableDevice.deviceId);
+      if (!savedDevice || !savedDevice.autoConnect) return;
+      if (localId <= availableDevice.deviceId) return;
 
-            RequestConnection(availableDevice.ip, "34931")
-              .then((resp) => {
-                if (resp.accepted) {
-                  onConnected(availableDevice);
-                }
-              })
-              .catch((err) => console.error("Auto-connect failed", err));
+      const isAlreadyConnected = connectedDevices.some(
+        (d) =>
+          d.ip === availableDevice.ip ||
+          (availableDevice.deviceId && d.deviceId === availableDevice.deviceId),
+      );
+      if (isAlreadyConnected) return;
+
+      const lockKey = availableDevice.deviceId || availableDevice.ip;
+      if (inFlightRef.current.has(lockKey)) return;
+
+      inFlightRef.current.add(lockKey);
+      RequestConnection(availableDevice.ip, "34931")
+        .then((resp) => {
+          if (resp.accepted) {
+            onConnected(availableDevice);
           }
-        }
-      }
+        })
+        .catch((err) => console.error("Auto-connect failed", err))
+        .finally(() => {
+          inFlightRef.current.delete(lockKey);
+        });
     });
-  }, [availableDevices, localId, onConnected]);
+  }, [availableDevices, connectedDevices, localId, onConnected]);
 }
