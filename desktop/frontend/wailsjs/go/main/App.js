@@ -6,6 +6,10 @@ export function AcceptConnection(arg1) {
   return window['go']['main']['App']['AcceptConnection'](arg1);
 }
 
+export function AcquireSleepLock() {
+  return window['go']['main']['App']['AcquireSleepLock']();
+}
+
 export function CancelTransfers(arg1) {
   return window['go']['main']['App']['CancelTransfers'](arg1);
 }
@@ -76,6 +80,10 @@ export function PushToAndroid(arg1, arg2, arg3, arg4) {
 
 export function RejectConnection(arg1) {
   return window['go']['main']['App']['RejectConnection'](arg1);
+}
+
+export function ReleaseSleepLock() {
+  return window['go']['main']['App']['ReleaseSleepLock']();
 }
 
 export function RequestAutoConnect(arg1) {

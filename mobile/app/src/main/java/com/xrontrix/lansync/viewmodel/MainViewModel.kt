@@ -68,6 +68,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     private val autoHandledSessionIds = mutableSetOf<String>()
 
     var onToggleForegroundService: ((Boolean) -> Unit)? = null
+    var onTransferWakeLockChanged: ((Boolean) -> Unit)? = null
+    private var wakeLockCount = 0
+    private val wakeLockLock = Any()
+
+    fun acquireWakeLock() {
+        val shouldAcquire = synchronized(wakeLockLock) {
+            wakeLockCount++
+            wakeLockCount == 1
+        }
+        if (shouldAcquire) {
+            runOnUiThread { onTransferWakeLockChanged?.invoke(true) }
+        }
+    }
+
+    fun releaseWakeLock(count: Int = 1) {
+        val shouldRelease = synchronized(wakeLockLock) {
+            val wasActive = wakeLockCount > 0
+            wakeLockCount = (wakeLockCount - count).coerceAtLeast(0)
+            wasActive && wakeLockCount == 0
+        }
+        if (shouldRelease) {
+            runOnUiThread { onTransferWakeLockChanged?.invoke(false) }
+        }
+    }
 
     fun initialize(prefs: PreferencesManager, transfer: FileTransferManager) {
         prefsManager = prefs
@@ -360,28 +384,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
 
     fun uploadFiles(ip: String, path: String, uris: List<Uri>) {
         isLoadingFiles.value = true
-        transferManager.uploadFiles(ip, path, uris) {
-            fetchRemoteFiles(ip, path)
-        }
+        transferManager.uploadFiles(
+            ip,
+            path,
+            uris,
+            onComplete = { fetchRemoteFiles(ip, path) },
+            onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
+        )
     }
 
     fun uploadFolder(ip: String, path: String, treeUri: Uri) {
         isLoadingFiles.value = true
-        transferManager.uploadFolder(ip, path, treeUri,
+        transferManager.uploadFolder(
+            ip,
+            path,
+            treeUri,
             onComplete = { fetchRemoteFiles(ip, path) },
-            onError = { isLoadingFiles.value = false }
+            onError = { isLoadingFiles.value = false },
+            onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
         )
     }
 
     fun downloadFiles(ip: String, selectedFiles: List<FileInfo>) {
-        transferManager.downloadFiles(ip, selectedFiles)
+        transferManager.downloadFiles(
+            ip,
+            selectedFiles,
+            onWakeLockChanged = { acquire -> if (acquire) acquireWakeLock() else releaseWakeLock() }
+        )
     }
 
     override fun onDeviceDropped(ip: String?) {
         runOnUiThread {
             if (activeDeviceIP.value == ip) {
+                val droppedCount = activeTransfers.value.size
                 activeDeviceIP.value = null
                 activeTransfers.value = emptyMap()
+                if (droppedCount > 0) releaseWakeLock(droppedCount)
                 onToggleForegroundService?.invoke(false)
             }
             Toast.makeText(context, "Device disconnected: $ip", Toast.LENGTH_SHORT).show()
@@ -403,7 +441,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                 direction = obj.optString("direction", "download")
             )
             runOnUiThread {
+                val isNew = !activeTransfers.value.containsKey(transfer.id)
                 activeTransfers.value = activeTransfers.value + (transfer.id to transfer)
+                if (isNew) acquireWakeLock()
             }
         }
     }
@@ -411,7 +451,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     override fun onTransferComplete(id: String?) {
         if (id == null) return
         runOnUiThread {
-            activeTransfers.value = activeTransfers.value - id
+            if (activeTransfers.value.containsKey(id)) {
+                activeTransfers.value = activeTransfers.value - id
+                releaseWakeLock()
+            }
         }
     }
 

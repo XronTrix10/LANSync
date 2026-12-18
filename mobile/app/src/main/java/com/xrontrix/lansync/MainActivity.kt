@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private lateinit var connectivityManager: ConnectivityManager
+    private var transferWakeLock: android.os.PowerManager.WakeLock? = null
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -57,6 +58,23 @@ class MainActivity : ComponentActivity() {
                 startForegroundService(serviceIntent)
             } else {
                 stopService(serviceIntent)
+            }
+        }
+
+        val powerManager = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        transferWakeLock = powerManager.newWakeLock(
+            android.os.PowerManager.PARTIAL_WAKE_LOCK,
+            "LANSync::TransferWakeLock"
+        ).apply { setReferenceCounted(false) }
+
+        viewModel.onTransferWakeLockChanged = { acquire ->
+            runCatching {
+                val wl = transferWakeLock ?: return@runCatching
+                if (acquire) {
+                    if (!wl.isHeld) wl.acquire()
+                } else {
+                    if (wl.isHeld) wl.release()
+                }
             }
         }
 
@@ -170,6 +188,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        runCatching {
+            transferWakeLock?.let { if (it.isHeld) it.release() }
+        }
         connectivityManager.unregisterNetworkCallback(networkCallback)
         Bridge.shutdown()
     }

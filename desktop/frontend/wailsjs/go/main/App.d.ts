@@ -4,6 +4,8 @@ import {models} from '../models';
 
 export function AcceptConnection(arg1:string):Promise<void>;
 
+export function AcquireSleepLock():Promise<void>;
+
 export function CancelTransfers(arg1:string):Promise<void>;
 
 export function DisableAutoConnect(arg1:string):Promise<void>;
@@ -39,6 +41,8 @@ export function PushFolderToAndroid(arg1:string,arg2:string,arg3:string,arg4:str
 export function PushToAndroid(arg1:string,arg2:string,arg3:string,arg4:Array<string>):Promise<void>;
 
 export function RejectConnection(arg1:string):Promise<void>;
+
+export function ReleaseSleepLock():Promise<void>;
 
 export function RequestAutoConnect(arg1:string):Promise<void>;
 

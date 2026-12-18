@@ -17,6 +17,7 @@ import (
 	"lansync/internal/config"
 	"lansync/internal/discovery"
 	"lansync/internal/models"
+	"lansync/internal/power"
 	"lansync/internal/server"
 	"lansync/internal/sys"
 )
@@ -27,6 +28,7 @@ type App struct {
 	androidClient    *client.AndroidClient
 	desktopServer    *server.DesktopServer
 	clipboardManager *clipboard.ClipboardManager
+	powerManager     *power.Manager
 }
 
 func NewApp() *App { return &App{} }
@@ -38,10 +40,13 @@ func (a *App) startup(ctx context.Context) {
 		runtime.EventsEmit(a.ctx, "connection_lost", droppedIP)
 	})
 
+	a.powerManager = power.NewManager()
 	a.clipboardManager = clipboard.NewClipboardManager(ctx, a.sessionManager, false)
 	a.androidClient = client.NewAndroidClient(ctx, a.sessionManager)
+	a.androidClient.SetPowerManager(a.powerManager)
 	a.desktopServer = server.NewDesktopServer(a.sessionManager, a.clipboardManager)
 	a.desktopServer.SetContext(ctx)
+	a.desktopServer.SetPowerManager(a.powerManager)
 	a.desktopServer.SetCallbacks(server.ServerCallbacks{
 		OnConnectionRequested: func(req models.ConnectionRequest) {
 			runtime.EventsEmit(a.ctx, "connection_requested", req)
@@ -74,6 +79,24 @@ func (a *App) startup(ctx context.Context) {
 			runtime.EventsEmit(a.ctx, "devices_discovered", devices)
 		},
 	)
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	if a.powerManager != nil {
+		a.powerManager.Close()
+	}
+}
+
+func (a *App) AcquireSleepLock() {
+	if a.powerManager != nil {
+		a.powerManager.Acquire()
+	}
+}
+
+func (a *App) ReleaseSleepLock() {
+	if a.powerManager != nil {
+		a.powerManager.Release()
+	}
 }
 
 // ── THE KILL SWITCH TRIGGER (Called from React UI) ──

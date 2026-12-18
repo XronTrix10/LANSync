@@ -19,6 +19,7 @@ import (
 	"lansync/internal/clipboard"
 	"lansync/internal/config"
 	"lansync/internal/models"
+	"lansync/internal/power"
 )
 
 // ── CONTEXT-AWARE TRANSFER REGISTRY ──
@@ -176,6 +177,7 @@ type DesktopServer struct {
 	ctx                context.Context
 	sessionManager     *auth.SessionManager
 	clipboardManager   *clipboard.ClipboardManager
+	powerManager       *power.Manager
 	callbacks          ServerCallbacks
 	getIdentity        func() models.DeviceIdentity
 	getSharedDir       func() string
@@ -212,6 +214,7 @@ func (s *DesktopServer) SetCallbacks(cb ServerCallbacks)          { s.callbacks 
 func (s *DesktopServer) SetIdentityProvider(fn func() models.DeviceIdentity) { s.getIdentity = fn }
 func (s *DesktopServer) SetSharedDirProvider(fn func() string)    { s.getSharedDir = fn }
 func (s *DesktopServer) SetAllowEmptyMissingDir(allow bool)       { s.allowEmptyMissing = allow }
+func (s *DesktopServer) SetPowerManager(pm *power.Manager)        { s.powerManager = pm }
 
 func (s *DesktopServer) getBaseDir() string {
 	if s.getSharedDir != nil {
@@ -563,6 +566,11 @@ func (s *DesktopServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("Content-Type", "application/octet-stream")
 
+	if s.powerManager != nil {
+		s.powerManager.Acquire()
+		defer s.powerManager.Release()
+	}
+
 	if s.callbacks.OnTransferProgress != nil {
 		tracker := newTransferProgressTracker("srv_ul", filename, "upload", info.Size(), s.callbacks.OnTransferProgress)
 		s.callbacks.OnTransferProgress(models.TransferProgress{
@@ -596,6 +604,11 @@ func (s *DesktopServer) handleUpload(w http.ResponseWriter, r *http.Request) {
 	unregister := registerTransfer(clientIP, cancelTransfer)
 	defer unregister()
 	defer cancelTransfer()
+
+	if s.powerManager != nil {
+		s.powerManager.Acquire()
+		defer s.powerManager.Release()
+	}
 
 	reader, err := r.MultipartReader()
 	if err != nil {

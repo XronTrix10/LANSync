@@ -128,7 +128,7 @@ class FileTransferManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun uploadFiles(ip: String, currentPath: String, uris: List<Uri>, onComplete: () -> Unit) {
+    fun uploadFiles(ip: String, currentPath: String, uris: List<Uri>, onComplete: () -> Unit, onWakeLockChanged: (Boolean) -> Unit = {}) {
         val token = Bridge.getSessionToken(ip)
         if (token.isEmpty()) return
 
@@ -138,51 +138,56 @@ class FileTransferManager(private val context: Context) {
         val channel = NotificationChannel("upload_channel", "File Uploads", NotificationManager.IMPORTANCE_LOW)
         notificationManager.createNotificationChannel(channel)
 
+        onWakeLockChanged(true)
         Thread {
-            var successCount = 0
-            for (uri in uris) {
-                if (isCancelled.get()) break 
+            try {
+                var successCount = 0
+                for (uri in uris) {
+                    if (isCancelled.get()) break 
 
-                var fileName = "upload.file"
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (cursor.moveToFirst() && nameIndex >= 0) fileName = cursor.getString(nameIndex)
+                    var fileName = "upload.file"
+                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (cursor.moveToFirst() && nameIndex >= 0) fileName = cursor.getString(nameIndex)
+                    }
+
+                    val notificationId = System.currentTimeMillis().toInt()
+                    val builder = NotificationCompat.Builder(context, "upload_channel")
+                        .setSmallIcon(android.R.drawable.stat_sys_upload)
+                        .setContentTitle("Uploading $fileName")
+                        .setContentText("Uploading in progress...")
+                        .setOngoing(true)
+                        .setProgress(0, 0, true)
+                        .addAction(getCancelAction(ip, notificationId)) // Add Cancel Button
+
+                    notificationManager.notify(notificationId, builder.build())
+
+                    if (uploadSingleFile(ip, token, currentPath, uri, fileName)) {
+                        successCount++
+                        builder.setContentTitle("Upload Complete").setContentText(fileName)
+                    } else {
+                        builder.setContentTitle(if (isCancelled.get()) "Upload Cancelled" else "Upload Failed")
+                        builder.setContentText(fileName)
+                    }
+                    
+                    // Clear the progress bar and the cancel button
+                    builder.clearActions().setProgress(0, 0, false).setOngoing(false)
+                    notificationManager.notify(notificationId, builder.build())
                 }
 
-                val notificationId = System.currentTimeMillis().toInt()
-                val builder = NotificationCompat.Builder(context, "upload_channel")
-                    .setSmallIcon(android.R.drawable.stat_sys_upload)
-                    .setContentTitle("Uploading $fileName")
-                    .setContentText("Uploading in progress...")
-                    .setOngoing(true)
-                    .setProgress(0, 0, true)
-                    .addAction(getCancelAction(ip, notificationId)) // Add Cancel Button
-
-                notificationManager.notify(notificationId, builder.build())
-
-                if (uploadSingleFile(ip, token, currentPath, uri, fileName)) {
-                    successCount++
-                    builder.setContentTitle("Upload Complete").setContentText(fileName)
-                } else {
-                    builder.setContentTitle(if (isCancelled.get()) "Upload Cancelled" else "Upload Failed")
-                    builder.setContentText(fileName)
+                runOnMain {
+                    if (!isCancelled.get()) {
+                        Toast.makeText(context, "Uploaded $successCount of ${uris.size} files", Toast.LENGTH_SHORT).show()
+                    }
+                    onComplete()
                 }
-                
-                // Clear the progress bar and the cancel button
-                builder.clearActions().setProgress(0, 0, false).setOngoing(false)
-                notificationManager.notify(notificationId, builder.build())
-            }
-
-            runOnMain {
-                if (!isCancelled.get()) {
-                    Toast.makeText(context, "Uploaded $successCount of ${uris.size} files", Toast.LENGTH_SHORT).show()
-                }
-                onComplete()
+            } finally {
+                onWakeLockChanged(false)
             }
         }.start()
     }
 
-    fun uploadFolder(ip: String, currentPath: String, treeUri: Uri, onComplete: () -> Unit, onError: () -> Unit) {
+    fun uploadFolder(ip: String, currentPath: String, treeUri: Uri, onComplete: () -> Unit, onError: () -> Unit, onWakeLockChanged: (Boolean) -> Unit = {}) {
         val token = Bridge.getSessionToken(ip)
         if (token.isEmpty()) {
             runOnMain { onError() }
@@ -191,7 +196,9 @@ class FileTransferManager(private val context: Context) {
 
         isCancelled.set(false)
 
+        onWakeLockChanged(true)
         Thread {
+            try {
             runCatching {
                 val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
                 var rootFolderName = "UploadedFolder"
@@ -248,17 +255,22 @@ class FileTransferManager(private val context: Context) {
                     onError()
                 }
             }
+            } finally {
+                onWakeLockChanged(false)
+            }
         }.start()
     }
 
-    fun downloadFiles(ip: String, files: List<FileInfo>) {
+    fun downloadFiles(ip: String, files: List<FileInfo>, onWakeLockChanged: (Boolean) -> Unit = {}) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel("download_channel", "File Downloads", NotificationManager.IMPORTANCE_LOW)
         notificationManager.createNotificationChannel(channel)
 
         isCancelled.set(false)
 
+        onWakeLockChanged(true)
         Thread {
+            try {
             var successCount = 0
             val sharedPrefs = context.getSharedPreferences("lansync_prefs", Context.MODE_PRIVATE)
             val savedDownloadUri = sharedPrefs.getString("download_folder", "") ?: ""
@@ -372,6 +384,9 @@ class FileTransferManager(private val context: Context) {
                 if (!isCancelled.get()) {
                     Toast.makeText(context, "Saved $successCount file(s) to $displayPath", Toast.LENGTH_LONG).show()
                 }
+            }
+            } finally {
+                onWakeLockChanged(false)
             }
         }.start()
     }

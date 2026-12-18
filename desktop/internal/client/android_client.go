@@ -18,6 +18,7 @@ import (
 
 	"lansync/internal/auth"
 	"lansync/internal/models"
+	"lansync/internal/power"
 	"lansync/internal/sys"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -62,11 +63,16 @@ func (cr *ctxReader) Read(p []byte) (int, error) {
 type AndroidClient struct {
 	ctx              context.Context
 	sessionManager   *auth.SessionManager
+	powerManager     *power.Manager
 	OnConnectionDrop func(ip string)
 }
 
 func NewAndroidClient(ctx context.Context, sm *auth.SessionManager) *AndroidClient {
 	return &AndroidClient{ctx: ctx, sessionManager: sm}
+}
+
+func (c *AndroidClient) SetPowerManager(pm *power.Manager) {
+	c.powerManager = pm
 }
 
 func (c *AndroidClient) SetDropCallback(cb func(string)) {
@@ -261,6 +267,11 @@ func (c *AndroidClient) StreamFileFromAndroid(ip string, port string, path strin
 	registerClientTransfer(ip, cancelTransfer)
 	defer cancelTransfer()
 
+	if c.powerManager != nil {
+		c.powerManager.Acquire()
+		defer c.powerManager.Release()
+	}
+
 	req, _ := http.NewRequestWithContext(transferCtx, "GET", baseURL.String(), nil)
 	req.Header.Set("Authorization", "Bearer "+c.sessionManager.GetOutboundToken(ip))
 	req.Header.Set("Accept-Encoding", "identity")
@@ -368,6 +379,11 @@ func (c *AndroidClient) uploadSingleFile(ip, port, targetDir, filePath string) e
 	transferCtx, cancelTransfer := context.WithCancel(c.ctx)
 	registerClientTransfer(ip, cancelTransfer)
 	defer cancelTransfer()
+
+	if c.powerManager != nil {
+		c.powerManager.Acquire()
+		defer c.powerManager.Release()
+	}
 
 	pr, pw := io.Pipe()
 	writer := multipart.NewWriter(pw)
