@@ -55,11 +55,10 @@ Download the latest release for your platform from the Releases page and follow 
 ### Linux (Ubuntu/Debian)
 1. Download the `lansync-linux-amd64.deb` package.
 2. Open your terminal and navigate to your downloads folder.
-3. Install the package using dpkg:
+3. Install the package using `apt` (this automatically downloads required dependencies like `wl-clipboard`, `xclip`, GTK, and WebKit):
    ```bash
-   sudo dpkg -i lansync-linux-amd64.deb
+   sudo apt install ./lansync-linux-amd64.deb
    ```
-4. *(Optional)* If you encounter any missing dependency errors, run `sudo apt-get install -f` to resolve them. 
 
 ### Android
 1. Download the `lansync-release.apk` file to your mobile device.

@@ -116,7 +116,7 @@ jobs:
           Architecture: amd64
           Maintainer: Xron Trix
           Description: LANSync test build (${{ github.event.inputs.label }}).
-          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, wl-clipboard | xclip | xsel
+          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, wl-clipboard, xclip
           EOF
 
           cat <<EOF > lansync_deb/usr/share/applications/lansync.desktop
