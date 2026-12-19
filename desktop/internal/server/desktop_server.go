@@ -11,6 +11,7 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -301,6 +302,7 @@ func (s *DesktopServer) Start(port string) {
 
 	mux.HandleFunc("/api/files/list", s.authMiddleware(s.handleListFiles))
 	mux.HandleFunc("/api/files/download", s.authMiddleware(s.handleDownload))
+	mux.HandleFunc("/api/files/stream", s.authMiddleware(s.handleDownload))
 	mux.HandleFunc("/api/files/thumbnail", s.authMiddleware(s.handleThumbnail))
 	mux.HandleFunc("/api/files/upload", s.authMiddleware(s.handleUpload))
 	mux.HandleFunc("/api/files/mkdir", s.authMiddleware(s.handleMkdir))
@@ -335,7 +337,7 @@ func (s *DesktopServer) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		clientIP := getClientIP(r)
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if token == "" && r.Method == http.MethodGet &&
-			(r.URL.Path == "/api/files/thumbnail" || r.URL.Path == "/api/files/download") {
+			(r.URL.Path == "/api/files/thumbnail" || r.URL.Path == "/api/files/download" || r.URL.Path == "/api/files/stream") {
 			token = r.URL.Query().Get("token")
 		}
 		if !s.sessionManager.ValidateInbound(clientIP, token) {
@@ -604,6 +606,48 @@ func (s *DesktopServer) handleListFiles(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(map[string]interface{}{"path": cleanVirtual, "parent": parent, "files": files})
 }
 
+func mediaMimeType(filename string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".3gp":
+		return "video/3gpp"
+	case ".flv":
+		return "video/x-flv"
+	case ".wmv":
+		return "video/x-ms-wmv"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".wav":
+		return "audio/wav"
+	case ".flac":
+		return "audio/flac"
+	case ".aac":
+		return "audio/aac"
+	case ".ogg":
+		return "audio/ogg"
+	case ".opus":
+		return "audio/opus"
+	case ".m4a":
+		return "audio/mp4"
+	case ".wma":
+		return "audio/x-ms-wma"
+	}
+	if detected := mime.TypeByExtension(ext); detected != "" {
+		return detected
+	}
+	return "application/octet-stream"
+}
+
 func (s *DesktopServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	absPhysical, _, err := s.resolvePath(r.URL.Query().Get("path"))
 	if err != nil {
@@ -625,15 +669,23 @@ func (s *DesktopServer) handleDownload(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 
 	filename := filepath.Base(absPhysical)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-	w.Header().Set("Content-Type", "application/octet-stream")
+	isStream := r.URL.Path == "/api/files/stream" || r.URL.Query().Get("stream") == "1"
+
+	if isStream {
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, filename))
+		w.Header().Set("Content-Type", mediaMimeType(filename))
+	} else {
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
 
 	if s.powerManager != nil {
 		s.powerManager.Acquire()
 		defer s.powerManager.Release()
 	}
 
-	if s.callbacks.OnTransferProgress != nil {
+	// Skip transfer progress tracking for streaming/range playback requests.
+	if !isStream && s.callbacks.OnTransferProgress != nil {
 		tracker := newTransferProgressTracker("srv_ul", filename, "upload", info.Size(), s.callbacks.OnTransferProgress)
 		s.callbacks.OnTransferProgress(models.TransferProgress{
 			ID:        tracker.id,

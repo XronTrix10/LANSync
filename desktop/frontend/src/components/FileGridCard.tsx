@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { FileInfo } from "../types";
 import { formatSize, getFileExtension } from "../types";
 import { FileIcon, fileIconColor } from "./FileIcon";
+import { getMediaType } from "./FileRow";
 
 const IMAGE_EXTS = new Set([
   "jpg",
@@ -24,6 +25,7 @@ interface Props {
   token: string;
   onNavigate: (path: string) => void;
   onDownload: (file: FileInfo) => void;
+  onPlay?: (file: FileInfo) => void;
   disabled: boolean;
 }
 
@@ -33,6 +35,7 @@ export function FileGridCard({
   token,
   onNavigate,
   onDownload,
+  onPlay,
   disabled,
 }: Props) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -41,18 +44,23 @@ export function FileGridCard({
   const ext = getFileExtension(file.name);
   const isImage = !file.isDir && IMAGE_EXTS.has(ext);
   const isVideo = !file.isDir && VIDEO_EXTS.has(ext);
+  const mediaType = !file.isDir ? getMediaType(file.name) : null;
   const iconColor = fileIconColor(file.name, file.isDir);
 
   const encodedPath = encodeURIComponent(file.path);
   const encodedToken = encodeURIComponent(token);
   const thumbUrl = `http://${ip}:34931/api/files/thumbnail?path=${encodedPath}&token=${encodedToken}`;
-  const videoUrl = `http://${ip}:34931/api/files/download?path=${encodedPath}&token=${encodedToken}#t=0.5`;
+  const videoUrl = `http://${ip}:34931/api/files/download?path=${encodedPath}&token=${encodedToken}&stream=1#t=0.5`;
 
   return (
     <div
-      onClick={() => file.isDir && !disabled && onNavigate(file.path)}
+      onClick={() => {
+        if (disabled) return;
+        if (file.isDir) onNavigate(file.path);
+        else if (mediaType && onPlay) onPlay(file);
+      }}
       className={`group relative flex flex-col rounded-xl bg-surface/60 border border-border/60 hover:border-accent/40 hover:bg-surface transition-all duration-150 overflow-hidden ${
-        file.isDir ? "cursor-pointer" : "cursor-default"
+        file.isDir || (mediaType && onPlay) ? "cursor-pointer" : "cursor-default"
       }`}
     >
       {/* Thumbnail / Icon area */}
