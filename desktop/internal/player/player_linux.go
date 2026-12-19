@@ -20,5 +20,8 @@ func OpenURL(streamURL string) error {
 			}
 		}
 	}
+	if m3uPath, err := writeM3U(streamURL); err == nil {
+		return exec.Command("xdg-open", m3uPath).Start()
+	}
 	return exec.Command("xdg-open", streamURL).Start()
 }

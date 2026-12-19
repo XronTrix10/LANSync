@@ -18,6 +18,8 @@ func findWindowsPlayer() string {
 		filepath.Join(os.Getenv("ProgramFiles"), "VideoLAN", "VLC", "vlc.exe"),
 		filepath.Join(os.Getenv("ProgramFiles(x86)"), "VideoLAN", "VLC", "vlc.exe"),
 		filepath.Join(os.Getenv("ProgramFiles"), "mpv", "mpv.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "DAUM", "PotPlayer", "PotPlayerMini64.exe"),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"),
 	}
 	for _, p := range candidates {
 		if p == "" {
@@ -36,6 +38,9 @@ func OpenURL(streamURL string) error {
 		if err := exec.Command(bin, streamURL).Start(); err == nil {
 			return nil
 		}
+	}
+	if m3uPath, err := writeM3U(streamURL); err == nil {
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", m3uPath).Start()
 	}
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", streamURL).Start()
 }
