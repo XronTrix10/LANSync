@@ -5,7 +5,8 @@ import type { FileInfo } from "../types";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { FileGridCard } from "./FileGridCard";
 import { CreateFolderModal } from "./modals/CreateFolderModal";
-import { FileRow } from "./FileRow";
+import { MediaPlayerModal } from "./modals/MediaPlayerModal";
+import { FileRow, getMediaType } from "./FileRow";
 
 interface Props {
   os: string;
@@ -52,6 +53,11 @@ export function FileBrowser({
   const [sortBy, setSortBy] = useState<"name" | "recent">("name");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [sessionToken, setSessionToken] = useState("");
+  const [playingFile, setPlayingFile] = useState<FileInfo | null>(null);
+
+  useEffect(() => {
+    setPlayingFile(null);
+  }, [activeDeviceIP]);
 
   useEffect(() => {
     if (!activeDeviceIP) {
@@ -261,7 +267,7 @@ export function FileBrowser({
 
       {/* ── Header Row (List View only) ── */}
       {viewMode === "list" && (
-        <div className="grid grid-cols-[1fr_80px_60px] px-5 py-2 border-b border-border bg-surface/40 shrink-0">
+        <div className="grid grid-cols-[1fr_80px_112px] px-5 py-2 border-b border-border bg-surface/40 shrink-0">
           {["Name", "Size", ""].map((col, i) => (
             <span
               key={i}
@@ -318,6 +324,7 @@ export function FileBrowser({
                 token={sessionToken}
                 onNavigate={onNavigate}
                 onDownload={onDownload}
+                onPlay={setPlayingFile}
                 disabled={disabled}
               />
             ))}
@@ -329,11 +336,22 @@ export function FileBrowser({
               file={file}
               onNavigate={onNavigate}
               onDownload={onDownload}
+              onPlay={setPlayingFile}
               disabled={disabled}
             />
           ))
         )}
       </div>
+
+      {playingFile && sessionToken && getMediaType(playingFile.name) && (
+        <MediaPlayerModal
+          file={playingFile}
+          mediaType={getMediaType(playingFile.name)!}
+          streamUrl={`http://${activeDeviceIP}:34931/api/files/stream?path=${encodeURIComponent(playingFile.path)}&token=${encodeURIComponent(sessionToken)}`}
+          onClose={() => setPlayingFile(null)}
+          onDownload={onDownload}
+        />
+      )}
     </div>
   );
 }

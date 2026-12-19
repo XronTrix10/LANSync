@@ -96,6 +96,11 @@ fun BrowseScreen(
     var isSearchActive by remember { mutableStateOf(false) }
     var sortByRecent by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(false) }
+    var playingFile by remember { mutableStateOf<FileInfo?>(null) }
+
+    LaunchedEffect(activeDeviceIP) {
+        playingFile = null
+    }
 
     // ── HOISTED MENU STATE ──
     var showAddMenu by remember { mutableStateOf(false) }
@@ -472,6 +477,7 @@ fun BrowseScreen(
                             ip = activeDeviceIP,
                             file = file,
                             isSelected = isSelected,
+                            onPlay = { playingFile = file },
                             onClick = {
                                 if (file.isDir) onNavigate(file.path)
                                 else selectedFiles = if (isSelected) selectedFiles - file else selectedFiles + file
@@ -485,6 +491,7 @@ fun BrowseScreen(
                         val isSelected = selectedFiles.contains(file)
                         FileRowItem(
                             file = file, isSelected = isSelected,
+                            onPlay = { playingFile = file },
                             onClick = {
                                 if (file.isDir) onNavigate(file.path)
                                 else selectedFiles = if (isSelected) selectedFiles - file else selectedFiles + file
@@ -628,6 +635,34 @@ fun BrowseScreen(
             }
         }
     }
+
+    playingFile?.let { media ->
+        val ext = getFileExtension(media.name)
+        val isVideo = ext in FileTypes.video
+        val token = remember(activeDeviceIP, media.path) {
+            runCatching { Bridge.getSessionToken(activeDeviceIP) }.getOrDefault("")
+        }
+        if (token.isNotEmpty()) {
+            val encodedPath = remember(media.path) {
+                URLEncoder.encode(media.path, "UTF-8").replace("+", "%20")
+            }
+            val encodedToken = remember(token) {
+                URLEncoder.encode(token, "UTF-8")
+            }
+            MediaPlayerDialog(
+                file = media,
+                streamUrl = "http://$activeDeviceIP:34931/api/files/stream?path=$encodedPath&token=$encodedToken",
+                isVideo = isVideo,
+                onDismiss = { playingFile = null },
+                onDownloadInstead = {
+                    playingFile = null
+                    onDownloadFiles(listOf(it))
+                }
+            )
+        } else {
+            playingFile = null
+        }
+    }
 }
 
 @Suppress("SpellCheckingInspection")
@@ -719,10 +754,11 @@ private suspend fun fetchThumbnailBitmap(ip: String, filePath: String): Bitmap? 
 }
 
 @Composable
-fun FileGridItem(ip: String, file: FileInfo, isSelected: Boolean, onClick: () -> Unit) {
+fun FileGridItem(ip: String, file: FileInfo, isSelected: Boolean, onPlay: () -> Unit = {}, onClick: () -> Unit) {
     val ext = getFileExtension(file.name)
     val isPreviewable = !file.isDir && (ext in FileTypes.image || ext in FileTypes.video)
     val isVideo = !file.isDir && ext in FileTypes.video
+    val isStreamable = !file.isDir && (ext in FileTypes.video || ext in FileTypes.audio)
 
     var thumbnail by remember(ip, file.path) {
         mutableStateOf(if (isPreviewable) ThumbnailMemoryCache.get("$ip|${file.path}") else null)
@@ -788,6 +824,25 @@ fun FileGridItem(ip: String, file: FileInfo, isSelected: Boolean, onClick: () ->
                             .padding(6.dp)
                             .size(20.dp)
                     )
+                } else if (isStreamable) {
+                    Surface(
+                        onClick = onPlay,
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = BgBase.copy(alpha = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                painter = painterResource(R.drawable.play_arrow),
+                                contentDescription = "Stream",
+                                tint = Accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -812,7 +867,9 @@ fun FileGridItem(ip: String, file: FileInfo, isSelected: Boolean, onClick: () ->
 }
 
 @Composable
-fun FileRowItem(file: FileInfo, isSelected: Boolean, onClick: () -> Unit) {
+fun FileRowItem(file: FileInfo, isSelected: Boolean, onPlay: () -> Unit = {}, onClick: () -> Unit) {
+    val ext = getFileExtension(file.name)
+    val isStreamable = !file.isDir && (ext in FileTypes.video || ext in FileTypes.audio)
     Row(
         modifier = Modifier.fillMaxWidth().background(if (isSelected) Accent.copy(alpha = 0.1f) else Color.Transparent)
             .clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
@@ -834,6 +891,19 @@ fun FileRowItem(file: FileInfo, isSelected: Boolean, onClick: () -> Unit) {
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
             if (!file.isDir) Text(formatSize(file.size), color = TextMuted.copy(alpha = 0.7f), fontSize = 11.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (isStreamable) {
+            IconButton(
+                onClick = onPlay,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.play_arrow),
+                    contentDescription = "Stream",
+                    tint = Accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     }
     HorizontalDivider(

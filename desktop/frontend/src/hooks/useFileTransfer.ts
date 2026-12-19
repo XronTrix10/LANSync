@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import {
   DownloadFile,
   DownloadFolder,
@@ -35,14 +35,15 @@ export function useFileTransfer(
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const lastDropTime = useRef<number>(0);
+  const devicesRef = useRef<Device[]>(devices);
+  useEffect(() => {
+    devicesRef.current = devices;
+  }, [devices]);
 
-  const getActivePort = useCallback(
-    (ip: string) => {
-      const device = devices.find((d) => d.ip === ip);
-      return device?.port || "34931";
-    },
-    [devices],
-  );
+  const getActivePort = useCallback((ip: string) => {
+    const device = devicesRef.current.find((d) => d.ip === ip);
+    return device?.port || "34931";
+  }, []);
 
   const navigateTo = useCallback(
     async (path: string, forceIP?: string) => {
@@ -50,19 +51,39 @@ export function useFileTransfer(
       if (!targetIP) return;
       setLoading(true);
       try {
-        const port = devices.find((d) => d.ip === targetIP)?.port || "34931";
+        const port = getActivePort(targetIP);
         const result: any = await GetRemoteFiles(targetIP, port, path);
+        // Ignore stale response if user already switched to another device.
+        if (activeDeviceIPRef.current !== targetIP) return;
         setFiles(result.files || []);
         setCurrentPath(result.path);
         setParentPath(result.parent);
         currentPathRef.current = result.path;
-      } catch {
+      } catch (err: any) {
+        if (activeDeviceIPRef.current !== targetIP) return;
+        if (path !== "/") {
+          // Directory may not exist on this device; safely fall back to root.
+          try {
+            const port = getActivePort(targetIP);
+            const fallback: any = await GetRemoteFiles(targetIP, port, "/");
+            if (activeDeviceIPRef.current !== targetIP) return;
+            setFiles(fallback.files || []);
+            setCurrentPath(fallback.path || "/");
+            setParentPath(fallback.parent || "");
+            currentPathRef.current = fallback.path || "/";
+            return;
+          } catch {
+            // Fall through to error toast below.
+          }
+        }
         showToast("Access denied: Session may have expired", "error");
       } finally {
-        setLoading(false);
+        if (activeDeviceIPRef.current === targetIP) {
+          setLoading(false);
+        }
       }
     },
-    [devices, activeDeviceIPRef, currentPathRef, showToast],
+    [getActivePort, activeDeviceIPRef, currentPathRef, showToast],
   );
 
   const downloadItem = useCallback(

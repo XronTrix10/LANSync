@@ -130,7 +130,7 @@ jobs:
           Architecture: amd64
           Maintainer: Xron Trix
           Description: A blazing-fast, cross-platform local network synchronization tool.
-          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, wl-clipboard | xclip | xsel
+          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, wl-clipboard, xclip
           EOF
 
           cat <<EOF > lansync_deb/usr/share/applications/lansync.desktop

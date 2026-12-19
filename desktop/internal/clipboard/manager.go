@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	"lansync/internal/auth"
-
-	"github.com/atotto/clipboard"
 )
 
 type AndroidCallback interface {
@@ -39,7 +37,7 @@ func (cm *ClipboardManager) ShareDesktopText(ip, port string) error {
 	if cm.isAndroid {
 		return fmt.Errorf("use ShareMobileData from Kotlin")
 	}
-	text, err := clipboard.ReadAll()
+	text, err := readClipboard()
 	if err != nil {
 		return fmt.Errorf("failed to read OS clipboard: %w", err)
 	}
@@ -98,7 +96,7 @@ func (cm *ClipboardManager) HandleClipboardPost(w http.ResponseWriter, r *http.R
 
 	// 2. Desktop Case: Write to local OS
 	if strings.HasPrefix(contentType, "text/") {
-		err = clipboard.WriteAll(string(data))
+		err = writeClipboard(string(data))
 		if err != nil {
 			fmt.Println("failed to write to desktop clipboard:", err)
 			http.Error(w, "failed to update clipboard", http.StatusInternalServerError)

@@ -168,11 +168,12 @@ export default function App() {
   }, [os]);
 
   useEffect(() => {
+    activeDeviceIPRef.current = activeDeviceIP;
+    setFiles([]);
+    setCurrentPath("/");
+    currentPathRef.current = "/";
     if (activeDeviceIP) {
       navigateTo("/", activeDeviceIP);
-    } else {
-      setFiles([]);
-      setCurrentPath("/");
     }
   }, [activeDeviceIP, navigateTo, setFiles, setCurrentPath]);
 
