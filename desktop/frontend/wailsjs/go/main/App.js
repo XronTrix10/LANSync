@@ -78,6 +78,10 @@ export function MakeDirectory(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['MakeDirectory'](arg1, arg2, arg3, arg4);
 }
 
+export function OpenInExternalPlayer(arg1) {
+  return window['go']['main']['App']['OpenInExternalPlayer'](arg1);
+}
+
 export function PushFolderToAndroid(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['PushFolderToAndroid'](arg1, arg2, arg3, arg4);
 }

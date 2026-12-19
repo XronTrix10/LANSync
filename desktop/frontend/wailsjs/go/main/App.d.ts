@@ -40,6 +40,8 @@ export function IdentifyDevice(arg1:string):Promise<any>;
 
 export function MakeDirectory(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
+export function OpenInExternalPlayer(arg1:string):Promise<void>;
+
 export function PushFolderToAndroid(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
 export function PushToAndroid(arg1:string,arg2:string,arg3:string,arg4:Array<string>):Promise<void>;
