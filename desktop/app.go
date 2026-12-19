@@ -20,6 +20,7 @@ import (
 	"lansync/internal/discovery"
 	"lansync/internal/models"
 	"lansync/internal/notify"
+	"lansync/internal/player"
 	"lansync/internal/power"
 	"lansync/internal/server"
 	"lansync/internal/sys"
@@ -102,6 +103,10 @@ func (a *App) shutdown(ctx context.Context) {
 
 func (a *App) SendNotification(title string, body string) {
 	notify.Send(title, body)
+}
+
+func (a *App) OpenInExternalPlayer(streamURL string) error {
+	return player.OpenURL(streamURL)
 }
 
 func (a *App) AcquireSleepLock() {

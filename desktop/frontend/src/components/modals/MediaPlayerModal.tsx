@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   Download,
+  ExternalLink,
   Loader2,
   Maximize,
   Minimize,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BrowserOpenURL,
   WindowFullscreen,
   WindowIsFullscreen,
   WindowUnfullscreen,
@@ -183,6 +185,21 @@ export function MediaPlayerModal({
     setReloadKey((k) => k + 1);
   };
 
+  const handleOpenExternal = useCallback(() => {
+    const el = mediaRef.current;
+    if (el) {
+      el.pause();
+    }
+    const goApp = (window as any)?.go?.main?.App;
+    if (typeof goApp?.OpenInExternalPlayer === "function") {
+      goApp.OpenInExternalPlayer(streamUrl).catch(() => {
+        BrowserOpenURL(streamUrl);
+      });
+    } else {
+      BrowserOpenURL(streamUrl);
+    }
+  }, [streamUrl]);
+
   const handleClose = useCallback(() => {
     if (enteredFullscreenRef.current) {
       enteredFullscreenRef.current = false;
@@ -324,6 +341,13 @@ export function MediaPlayerModal({
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
+              onClick={handleOpenExternal}
+              title="Open in external player (VLC, IINA, Elmedia, QuickTime)"
+              className="p-2 rounded-lg text-light hover:text-accent hover:bg-accent/10 transition-colors"
+            >
+              <ExternalLink size={16} />
+            </button>
+            <button
               onClick={() => onDownload(file)}
               title="Download file"
               className="p-2 rounded-lg text-light hover:text-accent hover:bg-accent/10 transition-colors"
@@ -409,6 +433,12 @@ export function MediaPlayerModal({
               <AlertCircle size={32} className="text-red" />
               <p className="text-sm font-medium text-text max-w-md">{errorMsg}</p>
               <div className="flex items-center gap-2 mt-1">
+                <button
+                  onClick={handleOpenExternal}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-accent text-bg-base hover:bg-accent/90 transition-colors"
+                >
+                  <ExternalLink size={13} /> Open in External Player
+                </button>
                 <button
                   onClick={handleRetry}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 transition-colors"
