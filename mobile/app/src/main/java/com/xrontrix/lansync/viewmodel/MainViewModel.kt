@@ -36,6 +36,13 @@ data class IncomingConnectionRequest(
     val deviceId: String = ""
 )
 
+data class ConnectedDevice(
+    val ip: String,
+    val name: String,
+    val os: String = "windows",
+    val deviceId: String = ""
+)
+
 data class ActiveTransfer(
     val id: String,
     val filename: String,
@@ -55,6 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     val isNetworkAvailable = mutableStateOf(false)
     val currentLocalIP = mutableStateOf<String?>(null)
 
+    val connectedDevices = mutableStateOf<List<ConnectedDevice>>(emptyList())
     val activeDeviceIP = mutableStateOf<String?>(null)
     val isConnecting = mutableStateOf(false)
     val activeDeviceOS = mutableStateOf("windows")
@@ -109,6 +117,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         transferManager = transfer
         recentDevicesState.value = prefsManager.getRecentDevices()
         refreshDirectShareShortcuts()
+    }
+
+    private fun addConnectedDevice(ip: String, name: String, os: String, deviceId: String) {
+        val current = connectedDevices.value.toMutableList()
+        current.removeAll {
+            it.ip == ip || (deviceId.isNotEmpty() && it.deviceId == deviceId)
+        }
+        current.add(ConnectedDevice(ip = ip, name = name, os = os, deviceId = deviceId))
+        connectedDevices.value = current.sortedWith(
+            compareBy({ it.name.lowercase() }, { it.ip })
+        )
+        if (activeDeviceIP.value == null || activeDeviceIP.value == ip) {
+            activeDeviceIP.value = ip
+            activeDeviceOS.value = os
+        }
+        onToggleForegroundService?.invoke(true)
+    }
+
+    private fun removeConnectedDevice(ip: String) {
+        connectedDevices.value = connectedDevices.value.filterNot { it.ip == ip }
+        if (activeDeviceIP.value == ip) {
+            val next = connectedDevices.value.firstOrNull()
+            activeDeviceIP.value = next?.ip
+            activeDeviceOS.value = next?.os ?: "windows"
+            currentPath.value = "/"
+            parentPath.value = ""
+            remoteFiles.value = emptyList()
+        }
+        if (connectedDevices.value.isEmpty()) {
+            onToggleForegroundService?.invoke(false)
+        }
+    }
+
+    fun selectActiveDevice(ip: String) {
+        val target = connectedDevices.value.find { it.ip == ip } ?: return
+        if (activeDeviceIP.value == ip) return
+        activeDeviceIP.value = target.ip
+        activeDeviceOS.value = target.os
+        currentPath.value = "/"
+        parentPath.value = ""
+        remoteFiles.value = emptyList()
+    }
+
+    private fun isDeviceConnected(ip: String, deviceId: String = ""): Boolean {
+        if (connectedDevices.value.any { it.ip == ip || (deviceId.isNotEmpty() && it.deviceId == deviceId) }) {
+            return true
+        }
+        return runCatching { Bridge.getSessionToken(ip).isNotEmpty() }.getOrDefault(false)
     }
 
     private fun refreshDirectShareShortcuts() {
@@ -263,8 +319,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                         activeDeviceIP.value = ip
                         prefsManager.saveRecentDevice(ip, connectedDeviceName, os, deviceId)
                         recentDevicesState.value = prefsManager.getRecentDevices()
+                        addConnectedDevice(ip, connectedDeviceName, os, deviceId)
+                        activeDeviceIP.value = ip
+                        activeDeviceOS.value = os
                         refreshDirectShareShortcuts()
-                        onToggleForegroundService?.invoke(true)
                         clearIPInputTrigger.intValue++
                         NotificationHelper.showDeviceConnected(context, connectedDeviceName)
                         Toast.makeText(context, "Connected securely!", Toast.LENGTH_SHORT).show()
@@ -292,17 +350,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
             }
             return
         }
-        val deviceName = recent?.name ?: "Device"
+        val deviceName = recent?.name
+            ?: connectedDevices.value.find { it.ip == ip }?.name
+            ?: "Device"
         try { Bridge.disconnectDevice(ip) } catch (e: Exception) { e.printStackTrace() }
-        val droppedCount = activeTransfers.value.size
-        activeDeviceIP.value = null
-        activeDeviceOS.value = "windows"
-        currentPath.value = "/"
-        parentPath.value = ""
-        remoteFiles.value = emptyList()
-        activeTransfers.value = emptyMap()
-        if (droppedCount > 0) releaseWakeLock(droppedCount)
-        onToggleForegroundService?.invoke(false)
+        val wasSelected = activeDeviceIP.value == ip
+        val droppedCount = if (wasSelected) activeTransfers.value.size else 0
+        if (wasSelected) {
+            activeTransfers.value = emptyMap()
+            if (droppedCount > 0) releaseWakeLock(droppedCount)
+        }
+        removeConnectedDevice(ip)
         refreshDirectShareShortcuts()
         NotificationHelper.showDeviceDisconnected(context, deviceName)
         Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
@@ -339,12 +397,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
         if (savedDevice != null && savedDevice.autoConnect) {
             runOnUiThread {
                 Bridge.resolveConnection(ip, true)
-                activeDeviceIP.value = ip
-                activeDeviceOS.value = savedDevice.os
                 prefsManager.saveRecentDevice(ip, deviceName, savedDevice.os, savedDevice.deviceId, true)
                 recentDevicesState.value = prefsManager.getRecentDevices()
+                addConnectedDevice(ip, deviceName, savedDevice.os, savedDevice.deviceId)
                 refreshDirectShareShortcuts()
-                onToggleForegroundService?.invoke(true)
                 NotificationHelper.showDeviceConnected(context, deviceName)
                 Toast.makeText(context, "Auto-connected to $deviceName", Toast.LENGTH_SHORT).show()
             }
@@ -386,26 +442,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
                             it.ip != myIPs &&
                             it.ip != "127.0.0.1" &&
                             !it.ip.startsWith("192.0.0.")
-                }
+                }.sortedWith(
+                    compareBy({ it.deviceName.lowercase() }, { it.ip })
+                )
 
                 runOnUiThread { discoveredDevices.value = filteredDevs }
 
-                if (activeDeviceIP.value == null) {
-                    val recentList = prefsManager.getRecentDevices()
+                val recentList = prefsManager.getRecentDevices()
 
-                    filteredDevs.forEach { availableDevice ->
-                        val savedDevice = recentList.find {
-                            (availableDevice.deviceId.isNotEmpty() && it.deviceId == availableDevice.deviceId) ||
-                                it.ip == availableDevice.ip
-                        }
-                        if (savedDevice != null && savedDevice.autoConnect) {
-                            if (myId > availableDevice.deviceId) {
-                                val lockKey = availableDevice.deviceId.ifEmpty { availableDevice.ip }
-                                if (autoConnectInFlight.add(lockKey)) {
-                                    runOnUiThread {
-                                        connectToDevice(availableDevice.ip) {
-                                            autoConnectInFlight.remove(lockKey)
-                                        }
+                filteredDevs.forEach { availableDevice ->
+                    if (isDeviceConnected(availableDevice.ip, availableDevice.deviceId)) {
+                        return@forEach
+                    }
+                    val savedDevice = recentList.find {
+                        (availableDevice.deviceId.isNotEmpty() && it.deviceId == availableDevice.deviceId) ||
+                            it.ip == availableDevice.ip
+                    }
+                    if (savedDevice != null && savedDevice.autoConnect) {
+                        if (myId > availableDevice.deviceId) {
+                            val lockKey = availableDevice.deviceId.ifEmpty { availableDevice.ip }
+                            if (autoConnectInFlight.add(lockKey)) {
+                                runOnUiThread {
+                                    connectToDevice(availableDevice.ip) {
+                                        autoConnectInFlight.remove(lockKey)
                                     }
                                 }
                             }
@@ -433,12 +492,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     fun acceptIncomingConnection() {
         val req = incomingRequest.value ?: return
         Bridge.resolveConnection(req.ip, true)
-        activeDeviceIP.value = req.ip
-        activeDeviceOS.value = req.os
         prefsManager.saveRecentDevice(req.ip, req.deviceName, req.os, req.deviceId)
         recentDevicesState.value = prefsManager.getRecentDevices()
+        addConnectedDevice(req.ip, req.deviceName, req.os, req.deviceId)
+        activeDeviceIP.value = req.ip
+        activeDeviceOS.value = req.os
         refreshDirectShareShortcuts()
-        onToggleForegroundService?.invoke(true)
         incomingRequest.value = null
         NotificationHelper.showDeviceConnected(context, req.deviceName)
         Toast.makeText(context, "Connected to ${req.deviceName}", Toast.LENGTH_SHORT).show()
@@ -553,20 +612,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application), B
     }
 
     override fun onDeviceDropped(ip: String?) {
+        if (ip == null) return
         runOnUiThread {
-            val deviceName = recentDevicesState.value.find { it.ip == ip }?.name ?: "Device"
-            if (activeDeviceIP.value == ip) {
+            val deviceName = recentDevicesState.value.find { it.ip == ip }?.name
+                ?: connectedDevices.value.find { it.ip == ip }?.name
+                ?: "Device"
+            val wasSelected = activeDeviceIP.value == ip
+            if (wasSelected) {
                 val droppedCount = activeTransfers.value.size
-                activeDeviceIP.value = null
-                activeDeviceOS.value = "windows"
-                currentPath.value = "/"
-                parentPath.value = ""
-                remoteFiles.value = emptyList()
                 activeTransfers.value = emptyMap()
                 if (droppedCount > 0) releaseWakeLock(droppedCount)
-                refreshDirectShareShortcuts()
-                onToggleForegroundService?.invoke(false)
             }
+            removeConnectedDevice(ip)
+            refreshDirectShareShortcuts()
             NotificationHelper.showDeviceDisconnected(context, deviceName)
             Toast.makeText(context, "$deviceName disconnected", Toast.LENGTH_SHORT).show()
         }

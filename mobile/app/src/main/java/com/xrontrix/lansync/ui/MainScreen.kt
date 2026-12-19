@@ -413,16 +413,15 @@ fun MainScreen(
                     deviceName = savedName,
                     isNetworkAvailable = viewModel.isNetworkAvailable.value,
                     localIP = viewModel.currentLocalIP.value ?: "127.0.0.1",
+                    connectedDevices = viewModel.connectedDevices.value,
                     activeDeviceIP = viewModel.activeDeviceIP.value,
-                    activeDeviceOS = viewModel.activeDeviceOS.value,
                     recentDevices = viewModel.recentDevicesState.value,
                     discoveredDevices = viewModel.discoveredDevices.value,
                     isConnecting = viewModel.isConnecting.value,
                     clearIPInputTrigger = viewModel.clearIPInputTrigger.intValue,
                     onConnect = { ip -> viewModel.connectToDevice(ip) {} },
-                    onDisconnect = {
-                        viewModel.activeDeviceIP.value?.let { ip -> viewModel.disconnectFromDevice(ip) }
-                    },
+                    onSelectDevice = { ip -> viewModel.selectActiveDevice(ip) },
+                    onDisconnect = { ip -> viewModel.disconnectFromDevice(ip) },
                     onRemoveRecentDevice = { ipToRemove ->
                         viewModel.removeRecentDevice(ipToRemove)
                     },
@@ -434,10 +433,12 @@ fun MainScreen(
             }
             composable("browse") {
                 LaunchedEffect(viewModel.activeDeviceIP.value) {
-                    viewModel.activeDeviceIP.value?.let { ip -> viewModel.fetchRemoteFiles(ip, viewModel.currentPath.value) }
+                    viewModel.activeDeviceIP.value?.let { ip -> viewModel.fetchRemoteFiles(ip, "/") }
                 }
 
-                val activeDeviceName = viewModel.recentDevicesState.value.find { it.ip == viewModel.activeDeviceIP.value }?.name ?: "Connected Device"
+                val activeDeviceName = viewModel.connectedDevices.value.find { it.ip == viewModel.activeDeviceIP.value }?.name
+                    ?: viewModel.recentDevicesState.value.find { it.ip == viewModel.activeDeviceIP.value }?.name
+                    ?: "Connected Device"
 
                 BrowseScreen(
                     activeDeviceIP = viewModel.activeDeviceIP.value,

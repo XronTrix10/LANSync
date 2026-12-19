@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -237,6 +238,15 @@ func notifyChange() {
 		list = append(list, *dev)
 	}
 	mu.RUnlock()
+
+	sort.Slice(list, func(i, j int) bool {
+		ni := strings.ToLower(list[i].DeviceName)
+		nj := strings.ToLower(list[j].DeviceName)
+		if ni != nj {
+			return ni < nj
+		}
+		return list[i].IP < list[j].IP
+	})
 
 	onChange(list)
 }

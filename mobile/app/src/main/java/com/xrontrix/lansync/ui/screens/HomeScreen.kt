@@ -45,14 +45,15 @@ fun HomeScreen(
     deviceName: String,
     isNetworkAvailable: Boolean,
     localIP: String,
+    connectedDevices: List<com.xrontrix.lansync.viewmodel.ConnectedDevice>,
     activeDeviceIP: String?,
-    activeDeviceOS: String,
     recentDevices: List<RecentDevice>,
     discoveredDevices: List<com.xrontrix.lansync.viewmodel.DiscoveredDevice>,
     isConnecting: Boolean,
     clearIPInputTrigger: Int,
     onConnect: (String) -> Unit,
-    onDisconnect: () -> Unit,
+    onSelectDevice: (String) -> Unit,
+    onDisconnect: (String) -> Unit,
     onRemoveRecentDevice: (String) -> Unit,
     onRefreshNetwork: () -> Unit,
     onToggleAutoConnect: (String, String, Boolean) -> Unit
@@ -148,10 +149,13 @@ fun HomeScreen(
             }
         } else {
             // ── AVAILABLE DEVICES ──
-            val availableToConnect = discoveredDevices.filter { d ->
-                val connectedName = activeDeviceIP?.let { ip -> recentDevices.find { it.ip == ip }?.name } ?: "Connected Device"
-                d.ip != localIP && d.ip != activeDeviceIP && d.deviceName != connectedName
-            }
+            val availableToConnect = discoveredDevices
+                .filter { d ->
+                    d.ip != localIP && connectedDevices.none { c ->
+                        c.ip == d.ip || (d.deviceId.isNotEmpty() && c.deviceId == d.deviceId)
+                    }
+                }
+                .sortedWith(compareBy({ it.deviceName.lowercase() }, { it.ip }))
             Text("AVAILABLE DEVICES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextMuted, letterSpacing = 1.sp, modifier = Modifier.align(Alignment.Start).padding(start = 4.dp, bottom = 8.dp))
 
             if (availableToConnect.isEmpty()) {
@@ -283,92 +287,111 @@ fun HomeScreen(
 
         // ... Connected & Recent Devices
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (activeDeviceIP != null) {
-                val activeDevice = recentDevices.find { it.ip == activeDeviceIP } ?: RecentDevice(activeDeviceIP, "Connected Device")
+            if (connectedDevices.isNotEmpty()) {
+                val sortedConnected = connectedDevices.sortedWith(
+                    compareBy({ it.name.lowercase() }, { it.ip })
+                )
 
-                // Match Desktop Header Color
-                Text("CONNECTED DEVICE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextMuted, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+                Text("CONNECTED DEVICES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextMuted, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
 
-                Surface(
-                    color = Accent.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Accent.copy(alpha = 0.3f)),
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                 ) {
-                    Box {
-                        // ── Active Left Glow Bar ──
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(vertical = 12.dp)
-                                .width(3.dp)
-                                .height(40.dp)
-                                .background(Accent, RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
-                        )
+                    sortedConnected.forEach { device ->
+                        val isSelected = device.ip == activeDeviceIP
+                        val saved = recentDevices.find {
+                            (device.deviceId.isNotEmpty() && it.deviceId == device.deviceId) || it.ip == device.ip
+                        }
+                        val autoConnectEnabled = saved?.autoConnect ?: false
+                        val effectiveDeviceId = device.deviceId.ifEmpty { saved?.deviceId ?: "" }
 
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            onClick = { onSelectDevice(device.ip) },
+                            color = if (isSelected) Accent.copy(alpha = 0.08f) else Panel,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (isSelected) Accent.copy(alpha = 0.3f) else Surface),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            DeviceIcon(activeDeviceOS, Accent, Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(14.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeDevice.name,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp
-                                )
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = activeDevice.ip.substringBefore(":"),
-                                        color = TextMuted,
-                                        fontSize = 12.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-
-                                    // ── Interactive AUTO Toggle ──
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                            Box {
+                                if (isSelected) {
+                                    // ── Active Left Glow Bar ──
+                                    Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .clickable { onToggleAutoConnect(activeDevice.ip, activeDevice.deviceId, !activeDevice.autoConnect) }
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "AUTO",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (activeDevice.autoConnect) Accent else TextMuted.copy(alpha = 0.5f)
-                                        )
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        Icon(
-                                            painter = painterResource(id = if (activeDevice.autoConnect) R.drawable.toggle_on else R.drawable.toggle_off),
-                                            contentDescription = "Auto",
-                                            tint = if (activeDevice.autoConnect) Accent else TextMuted.copy(alpha = 0.5f),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                                            .align(Alignment.CenterStart)
+                                            .padding(vertical = 12.dp)
+                                            .width(3.dp)
+                                            .height(40.dp)
+                                            .background(Accent, RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                                    )
                                 }
-                            }
-                            // Disconnect button (hidden while Auto-Connect is active)
-                            if (!activeDevice.autoConnect) {
-                                Surface(
-                                    onClick = onDisconnect,
-                                    color = RedAccent.copy(alpha = 0.1f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier.size(28.dp)
+
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.close),
-                                            contentDescription = "Disconnect",
-                                            tint = RedAccent,
-                                            modifier = Modifier.size(16.dp)
+                                    DeviceIcon(device.os, if (isSelected) Accent else TextMuted, Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = device.name,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
                                         )
+
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = device.ip.substringBefore(":"),
+                                                color = TextMuted,
+                                                fontSize = 12.sp,
+                                                fontFamily = FontFamily.Monospace
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+
+                                            // ── Interactive AUTO Toggle ──
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .clickable { onToggleAutoConnect(device.ip, effectiveDeviceId, !autoConnectEnabled) }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "AUTO",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (autoConnectEnabled) Accent else TextMuted.copy(alpha = 0.5f)
+                                                )
+                                                Spacer(modifier = Modifier.width(2.dp))
+                                                Icon(
+                                                    painter = painterResource(id = if (autoConnectEnabled) R.drawable.toggle_on else R.drawable.toggle_off),
+                                                    contentDescription = "Auto",
+                                                    tint = if (autoConnectEnabled) Accent else TextMuted.copy(alpha = 0.5f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Disconnect button (hidden while Auto-Connect is active)
+                                    if (!autoConnectEnabled) {
+                                        Surface(
+                                            onClick = { onDisconnect(device.ip) },
+                                            color = RedAccent.copy(alpha = 0.1f),
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.close),
+                                                    contentDescription = "Disconnect",
+                                                    tint = RedAccent,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -378,8 +401,9 @@ fun HomeScreen(
             }
 
             val filteredRecent = recentDevices.filter { d ->
-                val connectedName = activeDeviceIP?.let { ip -> recentDevices.find { it.ip == ip }?.name } ?: "Connected Device"
-                d.ip != activeDeviceIP && d.name != connectedName
+                connectedDevices.none { c ->
+                    c.ip == d.ip || (d.deviceId.isNotEmpty() && c.deviceId == d.deviceId)
+                }
             }
             if (filteredRecent.isNotEmpty()) {
                 Text("RECENT DEVICES", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TextMuted, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
